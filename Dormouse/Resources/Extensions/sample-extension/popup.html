@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Sample</title>
+  <style>
+    :root { color-scheme: light dark; }
+    body {
+      margin: 0;
+      font: 13px/1.45 -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
+      padding: 16px;
+    }
+    h1 { font-size: 15px; margin: 0 0 8px; font-weight: 600; }
+    p { margin: 0; opacity: 0.75; }
+    .badge {
+      display: inline-block;
+      margin-top: 12px;
+      padding: 4px 8px;
+      border-radius: 6px;
+      background: color-mix(in srgb, CanvasText 8%, transparent);
+      font-size: 11px;
+    }
+  </style>
+</head>
+<body>
+  <h1>Sample Tap-to-Run</h1>
+  <p>This popup was created on demand. No background service worker is running.</p>
+  <div class="badge">LazyExtensionManager · idle teardown 60s</div>
+</body>
+</html>

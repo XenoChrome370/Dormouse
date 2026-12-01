@@ -1,0 +1,66 @@
+name: Dormouse
+options:
+  bundleIdPrefix: app.dormouse
+  deploymentTarget:
+    macOS: "14.0"
+  createIntermediateGroups: true
+  groupSortPosition: top
+
+settings:
+  base:
+    SWIFT_VERSION: "5.10"
+    MACOSX_DEPLOYMENT_TARGET: "14.0"
+    ENABLE_HARDENED_RUNTIME: YES
+    PRODUCT_NAME: Dormouse
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+
+targets:
+  Dormouse:
+    type: application
+    platform: macOS
+    sources:
+      - path: Dormouse
+        excludes:
+          - "Bridging/Generated/**"
+          - "Resources/Filters/**"
+          - "Resources/Extensions/**"
+      - path: Dormouse/Resources/Filters
+        type: folder
+        buildPhase: resources
+      - path: Dormouse/Resources/Extensions
+        type: folder
+        buildPhase: resources
+    dependencies:
+      - sdk: WebKit.framework
+      - sdk: Combine.framework
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.dormouse.browser
+        INFOPLIST_FILE: Dormouse/Info.plist
+        GENERATED_INFO_PLIST_FILE: NO
+        SWIFT_OBJC_BRIDGING_HEADER: Dormouse/Bridging/DormouseCore-Bridging-Header.h
+        HEADER_SEARCH_PATHS:
+          - "$(SRCROOT)/Dormouse/Bridging/Generated"
+        LIBRARY_SEARCH_PATHS:
+          - "$(SRCROOT)/Dormouse/Bridging/Generated"
+        OTHER_LDFLAGS:
+          - "-ldormouse_core"
+          - "-framework"
+          - "SystemConfiguration"
+          - "-framework"
+          - "Security"
+        ENABLE_PREVIEWS: YES
+        CODE_SIGN_ENTITLEMENTS: Dormouse/Dormouse.entitlements
+        LD_RUNPATH_SEARCH_PATHS:
+          - "$(inherited)"
+          - "@executable_path/../Frameworks"
+    preBuildScripts:
+      - name: Build Rust dormouse_core
+        script: |
+          set -euo pipefail
+          "${SRCROOT}/scripts/build-rust.sh" release
+        basedOnDependencyAnalysis: false
+        outputFiles:
+          - $(SRCROOT)/Dormouse/Bridging/Generated/libdormouse_core.a
+          - $(SRCROOT)/Dormouse/Bridging/Generated/dormouse_core.h

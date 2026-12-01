@@ -1,0 +1,31 @@
+{
+  "manifest_version": 3,
+  "name": "Sample Tap-to-Run",
+  "version": "0.1.0",
+  "description": "Demonstrates Dormouse lazy extension activation — no background worker.",
+  "action": {
+    "default_title": "Sample",
+    "default_popup": "popup.html"
+  },
+  "commands": {
+    "_execute_action": {
+      "suggested_key": {
+        "mac": "Command+Shift+E",
+        "default": "Ctrl+Shift+E"
+      },
+      "description": "Open Sample extension popup"
+    }
+  },
+  "permissions": [],
+  "host_permissions": [],
+  "content_scripts": [
+    {
+      "matches": ["*://example.com/*"],
+      "js": ["content.js"],
+      "run_at": "document_idle"
+    }
+  ],
+  "icons": {
+    "48": "icon.svg"
+  }
+}
