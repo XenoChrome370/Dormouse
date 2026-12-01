@@ -26,3 +26,5 @@ Dormouse/Bridging/Generated/
 # Env / secrets
 .env
 .env.*
+
+.derivedData/

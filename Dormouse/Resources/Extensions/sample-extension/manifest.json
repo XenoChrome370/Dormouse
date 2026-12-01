@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Sample Tap-to-Run",
-  "version": "0.1.0",
-  "description": "Demonstrates Dormouse lazy extension activation — no background worker.",
+  "version": "0.2.0",
+  "description": "Demonstrates Dormouse Chrome API polyfill — storage, tabs, messaging; no service worker.",
   "action": {
     "default_title": "Sample",
     "default_popup": "popup.html"
@@ -16,8 +16,8 @@
       "description": "Open Sample extension popup"
     }
   },
-  "permissions": [],
-  "host_permissions": [],
+  "permissions": ["storage", "tabs"],
+  "host_permissions": ["*://example.com/*"],
   "content_scripts": [
     {
       "matches": ["*://example.com/*"],

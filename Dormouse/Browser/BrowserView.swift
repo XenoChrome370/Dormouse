@@ -24,28 +24,27 @@ private struct BrowserChrome: View {
     @ObservedObject var tabs: TabManager
     @ObservedObject var extensions: LazyExtensionManager
     @ObservedObject var contentRules: ContentRuleStore
+    @State private var showFindBar = false
+
+    private var isPrivateChrome: Bool {
+        tabs.activeTab?.isPrivate == true
+    }
 
     var body: some View {
         Group {
             if tabs.useVerticalTabs {
                 HStack(spacing: 0) {
                     TabBar(tabs: tabs, extensions: extensions)
-                    VStack(spacing: 0) {
-                        toolbar
-                        NavigationProgressBar(tabs: tabs)
-                        SplitViewContainer(tabs: tabs)
-                    }
+                    pageColumn
                 }
             } else {
                 VStack(spacing: 0) {
                     TabBar(tabs: tabs, extensions: extensions)
-                    toolbar
-                    NavigationProgressBar(tabs: tabs)
-                    SplitViewContainer(tabs: tabs)
+                    pageColumn
                 }
             }
         }
-        .background(Color(nsColor: .windowBackgroundColor))
+        .background(chromeBackground)
         .toolbar {
             ToolbarItemGroup(placement: .automatic) {
                 if !contentRules.isReady {
@@ -55,18 +54,47 @@ private struct BrowserChrome: View {
                 }
             }
         }
+        .onReceive(NotificationCenter.default.publisher(for: .dormouseToggleFindBar)) { note in
+            if let manager = note.object as? TabManager, manager !== tabs { return }
+            if note.object == nil, FocusedBrowser.tabs !== tabs { return }
+            showFindBar.toggle()
+            if !showFindBar {
+                tabs.findInActiveTab("", backwards: false) { _ in }
+            }
+        }
+        .animation(.easeOut(duration: 0.16), value: showFindBar)
+        .animation(.easeOut(duration: 0.2), value: isPrivateChrome)
+    }
+
+    private var pageColumn: some View {
+        VStack(spacing: 0) {
+            toolbar
+            NavigationProgressBar(tabs: tabs)
+            if showFindBar {
+                FindBar(tabs: tabs, isPresented: $showFindBar)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+            }
+            SplitViewContainer(tabs: tabs)
+        }
     }
 
     /// Chrome layout: nav + omnibox left/center, extensions/window actions on the right.
     private var toolbar: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 6) {
             LocationBar(tabs: tabs)
             if !tabs.useVerticalTabs {
                 ToolbarTrailingActions(tabs: tabs, extensions: extensions)
             }
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 6)
-        .background(Color(nsColor: .windowBackgroundColor))
+        .padding(.horizontal, 8)
+        .padding(.vertical, 5)
+        .background(chromeBackground)
+    }
+
+    private var chromeBackground: Color {
+        if isPrivateChrome {
+            return ChromeTheme.privateChromeBackground
+        }
+        return Color(nsColor: .windowBackgroundColor)
     }
 }

@@ -28,6 +28,7 @@ final class AppState: ObservableObject {
         guard !didBootstrap else { return }
         didBootstrap = true
         // Metadata-only extension registration — no workers spawned.
+        FocusedBrowser.bindExtensions(extensions)
         extensions.registerBundledExtensions()
         await contentRules.prepare()
     }

@@ -48,6 +48,7 @@ final class BrowserPreferences: ObservableObject {
         static let useVerticalTabs = "dormouse.useVerticalTabs"
         static let blockThirdPartyCookies = "dormouse.blockThirdPartyCookies"
         static let hostActivation = "dormouse.hostActivation"
+        static let disabledExtensions = "dormouse.disabledExtensions"
     }
 
     @Published var searchEngine: SearchEngine {
@@ -67,6 +68,15 @@ final class BrowserPreferences: ObservableObject {
 
     @Published var hostActivationGloballyEnabled: Bool {
         didSet { UserDefaults.standard.set(hostActivationGloballyEnabled, forKey: Keys.hostActivation) }
+    }
+
+    var disabledExtensionIDs: Set<String> {
+        get {
+            Set(UserDefaults.standard.stringArray(forKey: Keys.disabledExtensions) ?? [])
+        }
+        set {
+            UserDefaults.standard.set(Array(newValue).sorted(), forKey: Keys.disabledExtensions)
+        }
     }
 
     private init() {

@@ -28,6 +28,18 @@ enum KeyboardShortcuts {
                 ("⌘.", "Stop Loading"),
                 ("⌘[", "Back"),
                 ("⌘]", "Forward"),
+                ("⌘F", "Find in Page"),
+                ("⌘G", "Find Next"),
+                ("⌘⇧G", "Find Previous"),
+                ("⌘⇧C", "Copy Current URL"),
+            ]
+        ),
+        (
+            "View",
+            [
+                ("⌘+", "Zoom In"),
+                ("⌘-", "Zoom Out"),
+                ("⌘0", "Actual Size"),
             ]
         ),
         (
@@ -37,6 +49,12 @@ enum KeyboardShortcuts {
                 ("⌘⇧S", "Toggle Split View"),
                 ("⌘⇧B", "Toggle Vertical Tabs"),
                 ("⌘,", "Settings"),
+            ]
+        ),
+        (
+            "Extensions",
+            [
+                ("⌘⇧E", "Sample extension popup"),
             ]
         ),
     ]
@@ -118,6 +136,33 @@ struct BrowserCommands: Commands {
             }
             .keyboardShortcut("l", modifiers: .command)
 
+            Button("Find…") {
+                if let tabs = FocusedBrowser.tabs {
+                    NotificationCenter.default.post(name: .dormouseToggleFindBar, object: tabs)
+                } else {
+                    NotificationCenter.default.post(name: .dormouseToggleFindBar, object: nil)
+                }
+            }
+            .keyboardShortcut("f", modifiers: .command)
+
+            Button("Find Next") {
+                if let tabs = FocusedBrowser.tabs {
+                    NotificationCenter.default.post(name: .dormouseFindNext, object: tabs)
+                } else {
+                    NotificationCenter.default.post(name: .dormouseFindNext, object: nil)
+                }
+            }
+            .keyboardShortcut("g", modifiers: .command)
+
+            Button("Find Previous") {
+                if let tabs = FocusedBrowser.tabs {
+                    NotificationCenter.default.post(name: .dormouseFindPrevious, object: tabs)
+                } else {
+                    NotificationCenter.default.post(name: .dormouseFindPrevious, object: nil)
+                }
+            }
+            .keyboardShortcut("g", modifiers: [.command, .shift])
+
             Button("Reload This Page") {
                 FocusedBrowser.tabs?.reload()
             }
@@ -137,6 +182,28 @@ struct BrowserCommands: Commands {
                 FocusedBrowser.tabs?.goForward()
             }
             .keyboardShortcut("]", modifiers: .command)
+
+            Button("Copy Current URL") {
+                FocusedBrowser.tabs?.copyActiveURL()
+            }
+            .keyboardShortcut("c", modifiers: [.command, .shift])
+
+            Divider()
+
+            Button("Zoom In") {
+                FocusedBrowser.tabs?.adjustZoom(0.1)
+            }
+            .keyboardShortcut("+", modifiers: .command)
+
+            Button("Zoom Out") {
+                FocusedBrowser.tabs?.adjustZoom(-0.1)
+            }
+            .keyboardShortcut("-", modifiers: .command)
+
+            Button("Actual Size") {
+                FocusedBrowser.tabs?.resetZoom()
+            }
+            .keyboardShortcut("0", modifiers: .command)
 
             Divider()
 
@@ -195,6 +262,16 @@ enum BrowserKeyMonitor {
                 }
                 return nil
             }
+
+            // Extension commands (e.g. ⌘⇧E from manifest `commands`).
+            if keyWindowHostsBrowserContent(),
+               let key,
+               let extensions = FocusedBrowser.extensions,
+               extensions.handleKeyEvent(flags: flags, key: key)
+            {
+                return nil
+            }
+
             return event
         }
     }

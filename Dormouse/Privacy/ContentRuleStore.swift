@@ -17,7 +17,6 @@ final class ContentRuleStore: ObservableObject {
     @Published private(set) var isReady = false
     @Published private(set) var lastError: String?
     @Published private(set) var ruleList: WKContentRuleList?
-    @Published private(set) var cosmeticCSS: String = ""
     /// Increments each time a new list is installed. Tab hosts observe this.
     @Published private(set) var revision: Int = 0
 
@@ -121,7 +120,8 @@ final class ContentRuleStore: ObservableObject {
 
     private func adopt(list: WKContentRuleList, css: String, digest: String?, error: String?) {
         ruleList = list
-        cosmeticCSS = css
+        // Keep only the compiled user script — drop the raw CSS string so a large
+        // filter compile does not pin a second copy in the Swift heap.
         cosmeticScript = css.contains("{") ? Self.makeCosmeticScript(css) : nil
         installedDigest = digest
         lastError = error

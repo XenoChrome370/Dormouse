@@ -11,20 +11,49 @@
       padding: 16px;
     }
     h1 { font-size: 15px; margin: 0 0 8px; font-weight: 600; }
-    p { margin: 0; opacity: 0.75; }
+    p { margin: 0 0 12px; opacity: 0.75; }
+    .row { display: flex; gap: 8px; align-items: center; margin-top: 8px; }
+    input {
+      flex: 1;
+      padding: 6px 8px;
+      border-radius: 6px;
+      border: 1px solid color-mix(in srgb, CanvasText 18%, transparent);
+      background: color-mix(in srgb, Canvas 92%, CanvasText);
+      color: inherit;
+    }
+    button {
+      padding: 6px 10px;
+      border-radius: 6px;
+      border: 0;
+      background: color-mix(in srgb, AccentColor 80%, CanvasText);
+      color: white;
+      font-weight: 600;
+      cursor: pointer;
+    }
     .badge {
       display: inline-block;
-      margin-top: 12px;
+      margin-top: 14px;
       padding: 4px 8px;
       border-radius: 6px;
       background: color-mix(in srgb, CanvasText 8%, transparent);
       font-size: 11px;
     }
+    #status { font-size: 12px; opacity: 0.7; min-height: 1.2em; }
   </style>
 </head>
 <body>
   <h1>Sample Tap-to-Run</h1>
-  <p>This popup was created on demand. No background service worker is running.</p>
-  <div class="badge">LazyExtensionManager · idle teardown 60s</div>
+  <p>Popup uses the Chrome API polyfill — storage, tabs, and messaging work without a service worker.</p>
+  <div class="row">
+    <input id="note" placeholder="Save a note via chrome.storage" />
+    <button id="save" type="button">Save</button>
+  </div>
+  <div class="row">
+    <button id="tabs" type="button">List tabs</button>
+    <button id="badge" type="button">Set badge</button>
+  </div>
+  <p id="status"></p>
+  <div class="badge">chrome.runtime · chrome.storage · chrome.tabs</div>
+  <script src="popup.js"></script>
 </body>
 </html>

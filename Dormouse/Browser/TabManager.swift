@@ -42,6 +42,8 @@ final class TabManager: ObservableObject {
     @Published var activeTabID: UUID?
     @Published var splitSecondaryTabID: UUID?
     @Published var isSplitViewEnabled = false
+    /// Primary pane width fraction when split (0.28…0.72).
+    @Published var splitRatio: CGFloat = 0.5
     @Published var useVerticalTabs: Bool {
         didSet { BrowserPreferences.shared.useVerticalTabs = useVerticalTabs }
     }
@@ -57,6 +59,8 @@ final class TabManager: ObservableObject {
     private var rulesCancellable: AnyCancellable?
     private var titleObservations: [UUID: NSKeyValueObservation] = [:]
     private var urlObservations: [UUID: NSKeyValueObservation] = [:]
+    /// Reclaims idle new-tab WKWebViews (start pages only — no session state to lose).
+    private var hibernationTimer: Timer?
 
     var cosmeticUserScript: WKUserScript? { contentRules.cosmeticScript }
 
@@ -74,7 +78,16 @@ final class TabManager: ObservableObject {
             guard revision > 0 else { return }
             self?.applyRulesToExistingWebViews()
         }
+        hibernationTimer = Timer.scheduledTimer(withTimeInterval: 45, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                self?.hibernateIdleStartPages()
+            }
+        }
         _ = newTab(privateBrowsing: false)
+    }
+
+    deinit {
+        hibernationTimer?.invalidate()
     }
 
     func loadState(for id: UUID) -> TabLoadState? {
@@ -133,19 +146,7 @@ final class TabManager: ObservableObject {
             }
         }
 
-        if let webView = webViews[id] {
-            if let navigator = objc_getAssociatedObject(webView, &WebViewNavigator.associateKey) as? WebViewNavigator {
-                navigator.prepareForClose()
-            }
-            webView.stopLoading()
-        }
-        webViews.removeValue(forKey: id)
-        loadStates.removeValue(forKey: id)
-        appliedRuleRevision.removeValue(forKey: id)
-        titleObservations[id]?.invalidate()
-        titleObservations.removeValue(forKey: id)
-        urlObservations[id]?.invalidate()
-        urlObservations.removeValue(forKey: id)
+        destroyWebView(for: id)
 
         withAnimation(Self.tabStripAnimation) {
             tabs.remove(at: index)
@@ -181,6 +182,48 @@ final class TabManager: ObservableObject {
         closeTab(activeTabID)
     }
 
+    func closeOtherTabs(keeping id: UUID) {
+        let victims = tabs.map(\.id).filter { $0 != id }
+        for victim in victims {
+            closeTab(victim)
+        }
+        selectTab(id)
+    }
+
+    func closeTabsToTheRight(of id: UUID) {
+        guard let index = tabs.firstIndex(where: { $0.id == id }) else { return }
+        let victims = tabs.suffix(from: index + 1).map(\.id)
+        for victim in victims {
+            closeTab(victim)
+        }
+    }
+
+    /// Chrome-style drag reorder within the current window's strip.
+    func moveTab(from sourceID: UUID, to destinationID: UUID) {
+        guard sourceID != destinationID,
+              let from = tabs.firstIndex(where: { $0.id == sourceID }),
+              let to = tabs.firstIndex(where: { $0.id == destinationID })
+        else { return }
+        withAnimation(Self.tabStripAnimation) {
+            let tab = tabs.remove(at: from)
+            tabs.insert(tab, at: to)
+        }
+    }
+
+    /// Navigate the active tab to the configured start page (Chrome Home).
+    func goHome() {
+        guard let webView = activeWebView() else { return }
+        loadStartPage(webView, isPrivate: activeTab?.isPrivate ?? false, replace: true)
+        if var tab = activeTab {
+            tab.url = nil
+            tab.title = "New Tab"
+            tab.canGoBack = webView.canGoBack
+            tab.canGoForward = webView.canGoForward
+            updateTab(tab)
+        }
+        NotificationCenter.default.post(name: .dormouseFocusLocationBar, object: self)
+    }
+
     @discardableResult
     func reopenClosedTab() -> BrowserTab? {
         guard let closed = closedTabStack.popLast() else { return nil }
@@ -188,6 +231,38 @@ final class TabManager: ObservableObject {
     }
 
     var canReopenClosedTab: Bool { !closedTabStack.isEmpty }
+
+    func copyActiveURL() {
+        guard let url = activeTab?.url else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(url.absoluteString, forType: .string)
+    }
+
+    func adjustZoom(_ delta: CGFloat) {
+        guard let webView = activeWebView() else { return }
+        let next = min(3.0, max(0.5, webView.pageZoom + delta))
+        webView.pageZoom = next
+    }
+
+    func resetZoom() {
+        activeWebView()?.pageZoom = 1.0
+    }
+
+    func findInActiveTab(_ query: String, backwards: Bool, completion: @escaping (Bool) -> Void) {
+        guard let webView = activeWebView() else {
+            completion(false)
+            return
+        }
+        let config = WKFindConfiguration()
+        config.backwards = backwards
+        config.wraps = true
+        config.caseSensitive = false
+        webView.find(query, configuration: config) { result in
+            DispatchQueue.main.async {
+                completion(result.matchFound)
+            }
+        }
+    }
 
     func selectTab(_ id: UUID) {
         // In split view, clicking the secondary pane swaps roles so both hosts
@@ -200,6 +275,10 @@ final class TabManager: ObservableObject {
             splitSecondaryTabID = current
         }
         activeTabID = id
+        _ = ensureWebView(for: id)
+        if isSplitViewEnabled, let secondary = splitSecondaryTabID {
+            _ = ensureWebView(for: secondary)
+        }
     }
 
     /// Chrome: ⌘1…⌘8 select tab by 1-based index; ⌘9 jumps to last.
@@ -231,12 +310,12 @@ final class TabManager: ObservableObject {
     }
 
     func webView(for id: UUID) -> WKWebView? {
-        webViews[id]
+        ensureWebView(for: id)
     }
 
     func activeWebView() -> WKWebView? {
         guard let activeTabID else { return nil }
-        return webViews[activeTabID]
+        return ensureWebView(for: activeTabID)
     }
 
     // MARK: - Navigation
@@ -373,6 +452,7 @@ final class TabManager: ObservableObject {
     private func makeWebView(for tab: BrowserTab) -> WKWebView {
         let config = PrivacyDefaults.makeConfiguration(privateBrowsing: tab.isPrivate)
         loadStates[tab.id] = TabLoadState()
+        extensions.installSchemeHandler(on: config)
 
         let webView = WKWebView(frame: .zero, configuration: config)
         webView.customUserAgent = PrivacyDefaults.sanitizedUserAgent
@@ -383,6 +463,7 @@ final class TabManager: ObservableObject {
 
         let coordinator = WebViewNavigator(tabID: tab.id, tabManager: self, extensions: extensions)
         config.userContentController.add(coordinator, name: "dormouse")
+        extensions.installBridge(on: config.userContentController)
         webView.navigationDelegate = coordinator
         webView.uiDelegate = coordinator
         coordinator.attachProgressObserver(to: webView)
@@ -396,6 +477,61 @@ final class TabManager: ObservableObject {
         )
         applyRules(to: webView, id: tab.id)
         return webView
+    }
+
+    // MARK: - Extension host helpers
+
+    func extensionTabSnapshots() -> [[String: Any]] {
+        tabs.map { tab in
+            [
+                "id": tab.id.uuidString,
+                "url": tab.url?.absoluteString as Any,
+                "title": tab.title,
+                "active": tab.id == activeTabID,
+                "windowId": 1,
+                "index": tabs.firstIndex(where: { $0.id == tab.id }) ?? 0,
+                "incognito": tab.isPrivate
+            ]
+        }
+    }
+
+    /// Deliver `chrome.runtime.onMessage` into matching page content-script worlds.
+    @discardableResult
+    func deliverExtensionMessage(
+        extensionID: String,
+        messageJSON: String,
+        senderJSON: String,
+        excluding excluded: WKWebView? = nil,
+        onlyTabID: UUID? = nil
+    ) async -> Bool {
+        let script = """
+        (function(){
+          try {
+            if (typeof globalThis.__dormouseDeliverMessage === 'function'
+                && globalThis.__dormouseChromeReady === \(LazyExtensionManager.jsonString(extensionID))) {
+              return !!globalThis.__dormouseDeliverMessage(\(messageJSON), \(senderJSON));
+            }
+          } catch (e) { console.error(e); }
+          return false;
+        })();
+        """
+        var delivered = false
+        let targets: [(UUID, WKWebView)]
+        if let onlyTabID, let webView = webViews[onlyTabID] {
+            targets = [(onlyTabID, webView)]
+        } else {
+            targets = webViews.map { ($0.key, $0.value) }
+        }
+        for (_, webView) in targets {
+            if let excluded, webView === excluded { continue }
+            do {
+                let result = try await webView.evaluateJavaScript(script)
+                if (result as? Bool) == true { delivered = true }
+            } catch {
+                continue
+            }
+        }
+        return delivered
     }
 
     private func attachPageObservers(to webView: WKWebView, tabID: UUID) {
@@ -432,7 +568,11 @@ final class TabManager: ObservableObject {
         var changed = false
         if tab.url != publicURL {
             // Don't clobber a pending omnibox URL with the previous committed page.
-            if publicURL != nil || !tab.isLoading {
+            // Also keep the failed URL while the about: error page is showing.
+            let keepFailedURL = publicURL == nil && tab.title == "Page unavailable" && tab.url != nil
+            if keepFailedURL {
+                // no-op
+            } else if publicURL != nil || !tab.isLoading {
                 tab.url = publicURL
                 changed = true
             }
@@ -450,22 +590,64 @@ final class TabManager: ObservableObject {
 
     private func isCommittedStartPage(_ webView: WKWebView) -> Bool {
         // Only rebuild when the committed document is still the new-tab page.
-        // A provisional navigation away from about:blank must not be cancelled.
+        // A provisional navigation away from the start page must not be cancelled.
         guard let url = webView.url else { return false }
-        return url.scheme?.lowercased() == "about"
+        let scheme = url.scheme?.lowercased()
+        if scheme == "about" { return true }
+        return StartPage.isResourceURL(url)
     }
 
     private func loadStartPage(_ webView: WKWebView, isPrivate: Bool, replace: Bool = false) {
-        let html = StartPage.html(
+        _ = replace
+        // File URL + relative PNGs: tiny HTML per tab, marks decoded once from disk.
+        StartPage.load(
+            into: webView,
             searchEngineName: BrowserPreferences.shared.searchEngine.title,
             isPrivate: isPrivate
         )
-        // about:blank stays inside WKWebView — never a custom scheme Launch Services can steal.
-        if replace, webView.url?.scheme?.lowercased() == "about" {
-            webView.loadHTMLString(html, baseURL: URL(string: "about:blank"))
-        } else {
-            webView.loadHTMLString(html, baseURL: URL(string: "about:blank"))
+    }
+
+    /// Drop WKWebViews that only show the static new-tab page and are not visible.
+    private func hibernateIdleStartPages() {
+        let pinned = Set([activeTabID, splitSecondaryTabID].compactMap { $0 })
+        for tab in tabs {
+            guard !pinned.contains(tab.id) else { continue }
+            guard tab.url == nil else { continue }
+            guard webViews[tab.id] != nil else { continue }
+            destroyWebView(for: tab.id)
         }
+    }
+
+    @discardableResult
+    private func ensureWebView(for id: UUID) -> WKWebView? {
+        if let existing = webViews[id] { return existing }
+        guard let tab = tab(for: id) else { return nil }
+        let webView = makeWebView(for: tab)
+        webViews[id] = webView
+        if let url = tab.url {
+            webView.load(URLRequest(url: url))
+        } else {
+            loadStartPage(webView, isPrivate: tab.isPrivate)
+        }
+        return webView
+    }
+
+    private func destroyWebView(for id: UUID) {
+        if let webView = webViews[id] {
+            if let navigator = objc_getAssociatedObject(webView, &WebViewNavigator.associateKey) as? WebViewNavigator {
+                navigator.prepareForClose()
+            }
+            webView.stopLoading()
+            webView.configuration.userContentController.removeAllUserScripts()
+            webView.configuration.userContentController.removeAllContentRuleLists()
+        }
+        webViews.removeValue(forKey: id)
+        loadStates.removeValue(forKey: id)
+        appliedRuleRevision.removeValue(forKey: id)
+        titleObservations[id]?.invalidate()
+        titleObservations.removeValue(forKey: id)
+        urlObservations[id]?.invalidate()
+        urlObservations.removeValue(forKey: id)
     }
 
     func showLoadError(_ error: Error, in webView: WKWebView, tabID: UUID) {
@@ -476,24 +658,51 @@ final class TabManager: ObservableObject {
             ?? tab(for: tabID)?.url?.absoluteString
             ?? ""
         let html = """
-        <!DOCTYPE html><html><head><meta charset="utf-8">
+        <!DOCTYPE html><html><head><meta charset="utf-8"><title>Page unavailable</title>
         <style>
           :root { color-scheme: light dark; }
-          body { margin: 0; font: 15px -apple-system, BlinkMacSystemFont, sans-serif;
+          body { margin: 0; font: 15px/1.45 -apple-system, BlinkMacSystemFont, sans-serif;
                  background: #f5f5f7; color: #1d1d1f;
                  display: flex; min-height: 100vh; align-items: center; justify-content: center; }
           @media (prefers-color-scheme: dark) {
             body { background: #1c1c1e; color: #f5f5f7; }
           }
-          main { max-width: 420px; padding: 32px; }
-          h1 { font-size: 22px; font-weight: 600; margin: 0 0 8px; }
-          p { margin: 0 0 12px; opacity: 0.72; line-height: 1.45; }
+          main { max-width: 440px; padding: 32px; }
+          h1 { font-size: 22px; font-weight: 600; margin: 0 0 8px; letter-spacing: -0.02em; }
+          p { margin: 0 0 12px; opacity: 0.72; }
           code { font: 12px ui-monospace, Menlo, monospace; opacity: 0.85; word-break: break-all; }
+          .actions { display: flex; gap: 10px; margin-top: 20px; }
+          button {
+            appearance: none; border: 0; border-radius: 10px; padding: 9px 14px;
+            font: 600 13px -apple-system, BlinkMacSystemFont, sans-serif; cursor: pointer;
+          }
+          .primary { background: #0f8f8b; color: white; }
+          .secondary { background: rgba(120,120,128,0.16); color: inherit; }
+          @media (prefers-color-scheme: dark) {
+            .primary { background: #7ee0db; color: #123; }
+          }
         </style></head><body><main>
           <h1>Can't open this page</h1>
           <p>\(htmlEscape(message))</p>
           <p><code>\(htmlEscape(failed))</code></p>
-        </main></body></html>
+          <div class="actions">
+            <button class="primary" id="retry" type="button">Try again</button>
+            <button class="secondary" id="home" type="button">New tab page</button>
+          </div>
+        </main>
+        <script>
+          document.getElementById("retry").addEventListener("click", function () {
+            if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.dormouse) {
+              window.webkit.messageHandlers.dormouse.postMessage("__dormouse_reload__");
+            }
+          });
+          document.getElementById("home").addEventListener("click", function () {
+            if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.dormouse) {
+              window.webkit.messageHandlers.dormouse.postMessage("__dormouse_home__");
+            }
+          });
+        </script>
+        </body></html>
         """
         webView.loadHTMLString(html, baseURL: URL(string: "about:blank"))
         if var tab = tab(for: tabID) {
@@ -522,7 +731,7 @@ final class TabManager: ObservableObject {
     }
 }
 
-private extension Array {
+extension Array {
     subscript(safe index: Int) -> Element? {
         indices.contains(index) ? self[index] : nil
     }
@@ -586,7 +795,9 @@ final class WebViewNavigator: NSObject, WKNavigationDelegate, WKUIDelegate {
     func prepareForClose() {
         progressObservation?.invalidate()
         progressObservation = nil
-        trackedWebView?.configuration.userContentController.removeScriptMessageHandler(forName: "dormouse")
+        let controller = trackedWebView?.configuration.userContentController
+        controller?.removeScriptMessageHandler(forName: "dormouse")
+        controller?.removeScriptMessageHandler(forName: ChromeAPIPolyfill.messageHandlerName)
         trackedWebView = nil
     }
 
@@ -718,12 +929,19 @@ final class WebViewNavigator: NSObject, WKNavigationDelegate, WKUIDelegate {
         tabManager?.setLoad(progress: 1, isLoading: false, for: tabID)
         mutate { tab in
             tab.isLoading = false
+            let pageTitle = webView.title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             if publicURL == nil {
-                tab.title = webView.title?.isEmpty == false ? webView.title! : "New Tab"
+                // Keep the failed URL while the about: error page is up so Retry works.
+                if pageTitle == "Page unavailable" {
+                    tab.title = pageTitle
+                } else {
+                    tab.title = pageTitle.isEmpty ? "New Tab" : pageTitle
+                    tab.url = nil
+                }
             } else {
-                tab.title = webView.title?.isEmpty == false ? webView.title! : (publicURL?.host ?? "Tab")
+                tab.title = pageTitle.isEmpty ? (publicURL?.host ?? "Tab") : pageTitle
+                tab.url = publicURL
             }
-            tab.url = publicURL
             tab.canGoBack = webView.canGoBack
             tab.canGoForward = webView.canGoForward
         }
@@ -855,8 +1073,9 @@ final class WebViewNavigator: NSObject, WKNavigationDelegate, WKUIDelegate {
 
     static func publicURL(from url: URL?) -> URL? {
         guard let url else { return nil }
-        if url.scheme?.lowercased() == "about" { return nil }
-        if url.scheme?.lowercased() == "dormouse" { return nil }
+        let scheme = url.scheme?.lowercased()
+        if scheme == "about" || scheme == "dormouse" { return nil }
+        if StartPage.isResourceURL(url) { return nil }
         return url
     }
 
@@ -879,10 +1098,30 @@ extension WebViewNavigator: WKScriptMessageHandler {
         let frameURL = message.frameInfo.request.url
         Task { @MainActor in
             guard let webView else { return }
-            // Only the new-tab page may drive navigation through this bridge.
+            // Only start / error pages may drive navigation through this bridge.
             let pageURL = frameURL ?? webView.url
-            guard let pageURL, pageURL.scheme?.lowercased() == "about" else { return }
-            self.openFromStartPage(query, in: webView)
+            guard let pageURL else { return }
+            let scheme = pageURL.scheme?.lowercased()
+            let allowed = scheme == "about" || StartPage.isResourceURL(pageURL)
+            guard allowed else { return }
+
+            switch query {
+            case "__dormouse_reload__":
+                if let failed = self.tabManager?.tabs.first(where: { $0.id == self.tabID })?.url {
+                    self.pendingNavigationURL = failed
+                    webView.load(URLRequest(url: failed))
+                    self.mutate { tab in
+                        tab.isLoading = true
+                        tab.url = failed
+                    }
+                } else {
+                    self.tabManager?.reload()
+                }
+            case "__dormouse_home__":
+                self.tabManager?.navigate(webView, tabID: self.tabID, to: "")
+            default:
+                self.openFromStartPage(query, in: webView)
+            }
         }
     }
 }

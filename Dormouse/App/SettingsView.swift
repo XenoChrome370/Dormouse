@@ -252,6 +252,8 @@ private struct ShortcutsSettingsPane: View {
 
 private struct ExtensionsSettingsPane: View {
     @ObservedObject var manager: LazyExtensionManager
+    @State private var installError: String?
+    @State private var isInstalling = false
 
     var body: some View {
         Form {
@@ -263,37 +265,125 @@ private struct ExtensionsSettingsPane: View {
             } header: {
                 Text("Activation")
             } footer: {
-                Text("Off by default. Extensions stay dormant until you open their popup, unless host matching is enabled.")
+                Text("Off by default. Content scripts stay dormant until you open a popup, unless host matching is enabled. Popups always get chrome.runtime / chrome.storage.")
+            }
+
+            Section {
+                Button {
+                    presentInstaller()
+                } label: {
+                    Label(
+                        isInstalling ? "Installing…" : "Install Chrome Extension…",
+                        systemImage: "plus.square.on.square"
+                    )
+                }
+                .disabled(isInstalling)
+
+                Text("Accepts an unpacked folder, .zip, or .crx. Packages land in Application Support/Dormouse/Extensions.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } header: {
+                Text("Install")
+            }
+
+            if let installError {
+                Section {
+                    Text(installError)
+                        .foregroundStyle(.red)
+                        .font(.callout)
+                }
             }
 
             Section("Installed") {
                 if manager.extensions.isEmpty {
-                    Text("No bundled extensions found.")
+                    Text("No extensions installed.")
                         .foregroundStyle(.secondary)
                 } else {
                     ForEach(manager.extensions) { ext in
-                        HStack(spacing: 12) {
-                            Image(systemName: "puzzlepiece.extension")
-                                .foregroundStyle(.secondary)
-                                .frame(width: 24)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(ext.title)
-                                Text(ext.id)
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                            }
-                            Spacer()
-                            let active = manager.runtimeState(for: ext.id) != .dormant
-                            Text(active ? "Active" : "Dormant")
-                                .font(.caption.weight(.medium))
-                                .foregroundStyle(active ? Color.green : Color.secondary)
-                        }
-                        .padding(.vertical, 2)
+                        ExtensionSettingsRow(manager: manager, extensionID: ext.id)
                     }
                 }
             }
         }
         .formStyle(.grouped)
+    }
+
+    private func presentInstaller() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.allowedContentTypes = [.zip, .crxPackage, .folder]
+        panel.message = "Choose a Chrome extension folder, ZIP, or CRX"
+        panel.begin { response in
+            guard response == .OK, let url = panel.url else { return }
+            isInstalling = true
+            installError = nil
+            DispatchQueue.main.async {
+                do {
+                    _ = try manager.install(from: url)
+                } catch {
+                    installError = error.localizedDescription
+                }
+                isInstalling = false
+            }
+        }
+    }
+}
+
+private struct ExtensionSettingsRow: View {
+    @ObservedObject var manager: LazyExtensionManager
+    let extensionID: String
+
+    private var ext: ExtensionMetadata? {
+        manager.extensions.first { $0.id == extensionID }
+    }
+
+    var body: some View {
+        if let ext {
+            HStack(alignment: .center, spacing: 12) {
+                ExtensionIconView(iconPath: ext.iconPath, size: 24)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(ext.title)
+                    Text("\(ext.manifest.version) · \(ext.id)")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Text(ext.isBundled ? "Bundled" : "User install")
+                        .font(.caption2)
+                        .foregroundStyle(.tertiary)
+                }
+
+                Spacer()
+
+                let active = manager.runtimeState(for: ext.id) != .dormant
+                Text(ext.isEnabled ? (active ? "Active" : "Ready") : "Off")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(ext.isEnabled ? (active ? Color.green : Color.secondary) : Color.secondary)
+
+                Toggle(
+                    "Enabled",
+                    isOn: Binding(
+                        get: { manager.extensions.first(where: { $0.id == extensionID })?.isEnabled ?? false },
+                        set: { manager.setEnabled(extensionID: extensionID, enabled: $0) }
+                    )
+                )
+                .labelsHidden()
+                .toggleStyle(.switch)
+                .controlSize(.small)
+
+                if !ext.isBundled {
+                    Button(role: .destructive) {
+                        try? manager.uninstall(extensionID: ext.id)
+                    } label: {
+                        Image(systemName: "trash")
+                    }
+                    .buttonStyle(.borderless)
+                    .help("Remove extension")
+                }
+            }
+            .padding(.vertical, 2)
+        }
     }
 }
 
@@ -329,7 +419,7 @@ private struct AboutSettingsPane: View {
                     .foregroundStyle(.secondary)
             }
             LabeledContent("Extension model") {
-                Text("Lazy MV3 metadata")
+                Text("Chrome MV2/MV3 (lazy, no service workers)")
                     .foregroundStyle(.secondary)
             }
 

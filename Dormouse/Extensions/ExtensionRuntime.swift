@@ -20,17 +20,23 @@ final class ExtensionRuntime {
 
     /// Isolated WKWebView used solely for the extension popup / options page.
     private(set) var popupWebView: WKWebView?
-    private var contentScriptUserScripts: [WKUserScript] = []
     private var scriptSourceCache: [String: String] = [:]
+    /// Page URL → scripts. LRU-capped so long sessions do not retain every origin.
     private var scriptsByPage: [String: [WKUserScript]] = [:]
+    private var scriptsByPageOrder: [String] = []
+    private static let scriptsByPageLimit = 24
+    private weak var bridge: ExtensionBridge?
+    private weak var schemeHandler: ExtensionURLSchemeHandler?
 
-    init(metadata: ExtensionMetadata) {
+    init(metadata: ExtensionMetadata, bridge: ExtensionBridge, schemeHandler: ExtensionURLSchemeHandler) {
         self.metadata = metadata
+        self.bridge = bridge
+        self.schemeHandler = schemeHandler
     }
 
     // MARK: - Activation
 
-    /// Spawn the popup UI. No background service worker is started.
+    /// Spawn the popup UI with a Chrome API polyfill. No service worker is started.
     @discardableResult
     func activatePopup() -> WKWebView {
         lastInteraction = .now
@@ -44,12 +50,27 @@ final class ExtensionRuntime {
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
         config.preferences.javaScriptCanOpenWindowsAutomatically = false
+        if let schemeHandler {
+            config.setURLSchemeHandler(schemeHandler, forURLScheme: "dormouse-extension")
+        }
+
+        let controller = config.userContentController
+        if let bridge {
+            controller.addScriptMessageHandler(bridge, contentWorld: .page, name: ChromeAPIPolyfill.messageHandlerName)
+        }
+        let polyfill = ChromeAPIPolyfill.source(extensionID: metadata.id, context: .popup)
+        controller.addUserScript(
+            WKUserScript(source: polyfill, injectionTime: .atDocumentStart, forMainFrameOnly: true)
+        )
 
         let webView = WKWebView(frame: .zero, configuration: config)
 
         if let relative = metadata.popupRelativePath {
             let popupURL = metadata.directoryURL.appendingPathComponent(relative)
             webView.loadFileURL(popupURL, allowingReadAccessTo: metadata.directoryURL)
+        } else if let options = metadata.optionsRelativePath {
+            let optionsURL = metadata.directoryURL.appendingPathComponent(options)
+            webView.loadFileURL(optionsURL, allowingReadAccessTo: metadata.directoryURL)
         }
 
         popupWebView = webView
@@ -57,11 +78,11 @@ final class ExtensionRuntime {
         return webView
     }
 
-    /// Build content-script user scripts for a matching page.
-    /// Called only when host-rule activation is explicitly enabled.
+    /// Build content-script user scripts for a matching page (polyfill + files).
     func contentScripts(for url: URL, hostActivationAllowed: Bool = false) -> [WKUserScript] {
         lastInteraction = .now
         guard hostActivationAllowed || metadata.hostActivationEnabled else { return [] }
+        guard metadata.isEnabled else { return [] }
 
         let pageKey = "\(url.scheme ?? "")://\(url.host ?? "")\(url.path)"
         if let cached = scriptsByPage[pageKey] {
@@ -71,22 +92,31 @@ final class ExtensionRuntime {
         let href = url.absoluteString
         var scripts: [WKUserScript] = []
 
+        let polyfill = ChromeAPIPolyfill.source(extensionID: metadata.id, context: .contentScript)
+        scripts.append(
+            WKUserScript(source: polyfill, injectionTime: .atDocumentStart, forMainFrameOnly: false)
+        )
+
         for entry in metadata.contentScripts {
             guard entry.matches.contains(where: { HostMatcher.matches(pattern: $0, url: href) }) else {
                 continue
             }
+            if let excludes = entry.excludeMatches,
+               excludes.contains(where: { HostMatcher.matches(pattern: $0, url: href) })
+            {
+                continue
+            }
+            let injectionTime = Self.injectionTime(for: entry.runAt)
             for file in entry.js ?? [] {
                 guard let source = scriptSource(file) else { continue }
-                let injectionTime: WKUserScriptInjectionTime =
-                    entry.runAt == "document_start" ? .atDocumentStart : .atDocumentEnd
-                let userScript = WKUserScript(
-                    source: source,
-                    injectionTime: injectionTime,
-                    forMainFrameOnly: !(entry.allFrames ?? false)
+                scripts.append(
+                    WKUserScript(
+                        source: source,
+                        injectionTime: injectionTime,
+                        forMainFrameOnly: !(entry.allFrames ?? false)
+                    )
                 )
-                scripts.append(userScript)
             }
-            // CSS content scripts → document-start style injection (same path as cosmetics).
             for file in entry.css ?? [] {
                 guard let css = scriptSource(file) else { continue }
                 let escaped = css
@@ -107,12 +137,37 @@ final class ExtensionRuntime {
             }
         }
 
-        contentScriptUserScripts = scripts
-        scriptsByPage[pageKey] = scripts
+        // Only keep the polyfill if at least one script/css matched.
+        if scripts.count == 1 {
+            scripts = []
+        }
+
+        rememberScripts(pageKey, scripts)
         if !scripts.isEmpty {
             state = .active
         }
         return scripts
+    }
+
+    private func rememberScripts(_ pageKey: String, _ scripts: [WKUserScript]) {
+        if scriptsByPage[pageKey] == nil {
+            scriptsByPageOrder.append(pageKey)
+        }
+        scriptsByPage[pageKey] = scripts
+        while scriptsByPageOrder.count > Self.scriptsByPageLimit {
+            let evicted = scriptsByPageOrder.removeFirst()
+            scriptsByPage.removeValue(forKey: evicted)
+        }
+    }
+
+    private static func injectionTime(for runAt: String?) -> WKUserScriptInjectionTime {
+        switch runAt {
+        case "document_start":
+            return .atDocumentStart
+        default:
+            // document_end / document_idle — WebKit has no idle hook; end is closest.
+            return .atDocumentEnd
+        }
     }
 
     private func scriptSource(_ relativePath: String) -> String? {
@@ -131,17 +186,44 @@ final class ExtensionRuntime {
         lastInteraction = .now
     }
 
+    /// Deliver a runtime message into the popup page, if live.
+    @discardableResult
+    func deliverMessageToPopup(_ messageJSON: String, senderJSON: String) async -> Bool {
+        guard let popupWebView else { return false }
+        let script = """
+        (function(){
+          try {
+            if (typeof globalThis.__dormouseDeliverMessage === 'function') {
+              return !!globalThis.__dormouseDeliverMessage(\(messageJSON), \(senderJSON));
+            }
+          } catch (e) { console.error(e); }
+          return false;
+        })();
+        """
+        do {
+            let result = try await popupWebView.evaluateJavaScript(script)
+            noteInteraction()
+            return (result as? Bool) ?? false
+        } catch {
+            return false
+        }
+    }
+
     // MARK: - Teardown
 
     /// Destroy the JS context and release associated memory.
     func teardown() {
         state = .tearingDown
-        popupWebView?.stopLoading()
-        popupWebView?.configuration.userContentController.removeAllUserScripts()
+        if let popupWebView {
+            popupWebView.stopLoading()
+            popupWebView.configuration.userContentController.removeAllUserScripts()
+            popupWebView.configuration.userContentController
+                .removeScriptMessageHandler(forName: ChromeAPIPolyfill.messageHandlerName)
+        }
         popupWebView = nil
-        contentScriptUserScripts.removeAll()
-        scriptSourceCache.removeAll()
-        scriptsByPage.removeAll()
+        scriptSourceCache.removeAll(keepingCapacity: false)
+        scriptsByPage.removeAll(keepingCapacity: false)
+        scriptsByPageOrder.removeAll(keepingCapacity: false)
         state = .dormant
         lastInteraction = .distantPast
     }
@@ -156,6 +238,8 @@ final class ExtensionRuntime {
 enum HostMatcher {
     private static let lock = NSLock()
     private static var cache: [String: NSRegularExpression] = [:]
+    private static var cacheOrder: [String] = []
+    private static let cacheLimit = 64
 
     static func matches(pattern: String, url: String) -> Bool {
         if pattern == "<all_urls>" { return true }
@@ -171,7 +255,7 @@ enum HostMatcher {
             return cached
         }
         // `*.example.com` should also match the apex host.
-        var normalized = pattern.replacingOccurrences(of: "://*.", with: "://(*.)?")
+        let normalized = pattern.replacingOccurrences(of: "://*.", with: "://(*.)?")
         var regex = NSRegularExpression.escapedPattern(for: normalized)
         regex = regex.replacingOccurrences(of: "\\(\\*\\.\\)\\?", with: "([^/]+\\.)?")
         regex = regex.replacingOccurrences(of: "\\*", with: ".*")
@@ -180,6 +264,11 @@ enum HostMatcher {
             return nil
         }
         cache[pattern] = expression
+        cacheOrder.append(pattern)
+        while cacheOrder.count > cacheLimit {
+            let evicted = cacheOrder.removeFirst()
+            cache.removeValue(forKey: evicted)
+        }
         return expression
     }
 }

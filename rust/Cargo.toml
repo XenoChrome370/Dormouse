@@ -17,6 +17,7 @@ serde_json = "1"
 [profile.release]
 lto = true
 codegen-units = 1
-opt-level = 3
+# Prefer a smaller staticlib for the app bundle; filter compile is not latency-critical.
+opt-level = "z"
 strip = true
 panic = "abort"

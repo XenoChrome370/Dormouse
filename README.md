@@ -1,6 +1,6 @@
 # Dormouse
 
-Privacy-first, WebKit-based desktop browser shell for **macOS** — SwiftUI front-end, Rust filter/bang core, lazy MV3 extension runtime.
+Privacy-first, WebKit-based desktop browser shell for **macOS** — SwiftUI front-end, Rust filter/bang core, lazy Chrome MV2/MV3 extension host.
 
 Modeled after Helium’s workflow (minimal chrome, bangs, split view, native blocking) but rendered with **WKWebView** instead of Chromium.
 
@@ -19,13 +19,14 @@ rust/                     dormouse_core staticlib
 └── src/filter/           EasyList/uBO → WebKit content-rule JSON
 ```
 
-### Lazy extensions
+### Chrome extensions (lazy)
 
-1. **Startup** — parse `manifest.json` only; register id / title / icons / permissions / entry points.
-2. **Activate** — toolbar click, shortcut, or (opt-in) host match spawns a popup / content-script context.
-3. **Teardown** — 60s after idle, destroy the JS context and drop the WKWebView.
+1. **Install** — Settings → Extensions → unpacked folder, `.zip`, or `.crx` (also drop into `~/Library/Application Support/Dormouse/Extensions`).
+2. **Startup** — parse `manifest.json` only; register id / title / icons / permissions / entry points.
+3. **Activate** — toolbar click, manifest shortcut, or (opt-in) host match spawns a popup / content-script context with a `chrome.*` / `browser.*` polyfill (`runtime`, `storage`, `tabs`, `action`).
+4. **Teardown** — 60s after idle, destroy the JS context and drop the WKWebView.
 
-No background service workers are started at launch.
+No background service workers are started. APIs that require a persistent worker or Chromium-only plumbing are stubbed or unavailable.
 
 ### Native ad blocking
 
@@ -70,6 +71,7 @@ cd rust && cargo test
 | ⌘⇧S | Toggle split view |
 | ⌘[ / ⌘] | Back / Forward |
 | ⌘⇧B | Toggle vertical tabs |
+| ⌘⇧E | Sample extension popup |
 
 ## Bangs
 
@@ -91,5 +93,5 @@ Scaffold complete for Steps 1–4:
 
 - WKWebView tab bar manager + privacy defaults
 - Rust content-rule compiler + Swift `ContentRuleStore`
-- `LazyExtensionManager` with on-demand popup / idle reclaim
+- `LazyExtensionManager` with Chrome API polyfill, ZIP/CRX install, on-demand popup / idle reclaim
 - Bang location bar, split view, vertical tabs, keyboard commands

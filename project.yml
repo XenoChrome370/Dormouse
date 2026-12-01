@@ -17,6 +17,12 @@ settings:
     PRODUCT_NAME: Dormouse
     MARKETING_VERSION: "0.1.0"
     CURRENT_PROJECT_VERSION: "1"
+    DEAD_CODE_STRIPPING: YES
+  configs:
+    Release:
+      SWIFT_OPTIMIZATION_LEVEL: -Osize
+      STRIP_INSTALLED_PRODUCT: YES
+      COPY_PHASE_STRIP: YES
 
 targets:
   Dormouse:
@@ -28,10 +34,14 @@ targets:
           - "Bridging/Generated/**"
           - "Resources/Filters/**"
           - "Resources/Extensions/**"
+          - "Resources/StartPage/**"
       - path: Dormouse/Resources/Filters
         type: folder
         buildPhase: resources
       - path: Dormouse/Resources/Extensions
+        type: folder
+        buildPhase: resources
+      - path: Dormouse/Resources/StartPage
         type: folder
         buildPhase: resources
     dependencies:

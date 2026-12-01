@@ -48,13 +48,38 @@ enum LocationResolver {
     /// Never hand custom schemes to Launch Services / the location bar.
     /// Idle omnibox matches Chrome: omit default `https://` noise, keep the rest intact.
     static func displayString(for url: URL?) -> String {
-        guard let url else { return "" }
-        if url.scheme == "about" { return "" }
-        var text = url.absoluteString
-        if text.hasPrefix("https://") {
-            text.removeFirst("https://".count)
+        let parts = displayParts(for: url)
+        return parts.host + parts.path
+    }
+
+    /// Chrome dims the path while keeping the host readable.
+    static func displayParts(for url: URL?) -> (host: String, path: String) {
+        guard let url else { return ("", "") }
+        if url.scheme == "about" { return ("", "") }
+
+        var host = url.host ?? ""
+        if let port = url.port {
+            host += ":\(port)"
         }
-        return text
+        if host.isEmpty {
+            var text = url.absoluteString
+            if text.hasPrefix("https://") {
+                text.removeFirst("https://".count)
+            } else if text.hasPrefix("http://") {
+                text.removeFirst("http://".count)
+            }
+            return (text, "")
+        }
+
+        var path = url.path
+        if path == "/" { path = "" }
+        if let query = url.query, !query.isEmpty {
+            path += "?\(query)"
+        }
+        if let fragment = url.fragment, !fragment.isEmpty {
+            path += "#\(fragment)"
+        }
+        return (host, path)
     }
 
     /// Focused omnibox shows the full URL so copy/paste stays accurate.
