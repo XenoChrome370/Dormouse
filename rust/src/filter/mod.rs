@@ -7,6 +7,8 @@
 mod compiler;
 mod parser;
 
-pub use compiler::{compile_content_rules, compile_cosmetic_css, ContentRuleCompiler};
+pub use compiler::{
+    compile_content_rules, compile_cosmetic_css, compile_filters, ContentRuleCompiler,
+};
 #[allow(unused_imports)]
 pub use parser::{FilterKind, ParsedFilter};

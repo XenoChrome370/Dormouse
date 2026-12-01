@@ -26,6 +26,16 @@ int32_t dormouse_compile_content_rules(
     DormouseString *out_error
 );
 
+/// Compile content-blocker JSON and generic cosmetic CSS in one scan.
+/// Returns 0 on success. Prefer this over calling the two compilers separately.
+int32_t dormouse_compile_filters(
+    const char *filter_text,
+    size_t filter_len,
+    DormouseString *out_json,
+    DormouseString *out_css,
+    DormouseString *out_error
+);
+
 /// Extract cosmetic element-hiding selectors for document-start CSS injection.
 /// Returns 0 on success. `out_css` holds a CSS stylesheet string.
 int32_t dormouse_compile_cosmetic_css(

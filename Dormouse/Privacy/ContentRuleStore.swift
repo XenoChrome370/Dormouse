@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import WebKit
 
@@ -10,58 +11,143 @@ final class ContentRuleStore: ObservableObject {
 
     static let listIdentifier = "app.dormouse.blocking"
 
+    /// Bump when the compiler output changes so a stale WebKit cache is rebuilt.
+    private static let cacheVersion = "dormouse-rules-v1"
+
     @Published private(set) var isReady = false
     @Published private(set) var lastError: String?
     @Published private(set) var ruleList: WKContentRuleList?
     @Published private(set) var cosmeticCSS: String = ""
+    /// Increments each time a new list is installed. Tab hosts observe this.
+    @Published private(set) var revision: Int = 0
+
+    /// Built once per compile. Adding the same script object to each tab avoids
+    /// re-escaping a large stylesheet every time a web view is created.
+    private(set) var cosmeticScript: WKUserScript?
 
     private let store = WKContentRuleListStore.default()
+    private var installedDigest: String?
+    private var prepareTask: Task<Void, Never>?
 
     private init() {}
 
     /// Load bundled filter lists, compile through Rust, and install into WebKit.
-    func prepare() async {
+    ///
+    /// A matching on-disk hash reuses WebKit's compiled rule list and skips Rust
+    /// entirely. Pass `force` to rebuild after the lists change.
+    func prepare(force: Bool = false) async {
+        if let prepareTask, !force {
+            await prepareTask.value
+            return
+        }
+        let task = Task { @MainActor in
+            await self.prepareUniquely(force: force)
+        }
+        prepareTask = task
+        await task.value
+        if prepareTask == task {
+            prepareTask = nil
+        }
+    }
+
+    private func prepareUniquely(force: Bool) async {
         do {
-            let filterText = try Self.loadBundledFilters()
-            let json = try await Task.detached(priority: .userInitiated) {
-                try RustBridge.compileContentRules(filterText)
-            }.value
-            let css = try await Task.detached(priority: .userInitiated) {
-                try RustBridge.compileCosmeticCSS(filterText)
+            let filterData = try Self.loadBundledFilterData()
+            let digest = Self.fingerprint(filterData)
+            let usingSampleOnly = Self.bundledFilterCount() == 0
+
+            if !force, digest == installedDigest, isReady {
+                return
+            }
+
+            if !force, let cachedCSS = await Self.readCachedCSS(digest: digest),
+               let cachedList = await lookupRuleList()
+            {
+                adopt(
+                    list: cachedList,
+                    css: cachedCSS,
+                    digest: digest,
+                    error: usingSampleOnly ? "Using bundled sample filters (EasyList not packaged)" : nil
+                )
+                return
+            }
+
+            guard let filterText = String(data: filterData, encoding: .utf8) else {
+                throw ContentRuleError.invalidFilterEncoding
+            }
+
+            let compiled = try await Task.detached(priority: .userInitiated) {
+                try RustBridge.compileFilters(filterText)
             }.value
 
-            let compiled = try await compileRuleList(json: json)
-            self.ruleList = compiled
-            self.cosmeticCSS = css
-            self.isReady = true
-            self.lastError = nil
+            if let compiledList = try? await compileRuleList(json: compiled.json) {
+                await Self.writeCache(digest: digest, css: compiled.css)
+                adopt(
+                    list: compiledList,
+                    css: compiled.css,
+                    digest: digest,
+                    error: usingSampleOnly ? "Using bundled sample filters (EasyList not packaged)" : nil
+                )
+            } else {
+                let sample = Self.embeddedSampleFilters
+                let fallback = try await Task.detached(priority: .userInitiated) {
+                    try RustBridge.compileFilters(sample)
+                }.value
+                let compiledList = try await compileRuleList(json: fallback.json)
+                adopt(
+                    list: compiledList,
+                    css: fallback.css,
+                    digest: nil,
+                    error: "Full list rejected by WebKit; using embedded sample rules"
+                )
+            }
         } catch {
             self.lastError = error.localizedDescription
             self.isReady = false
         }
     }
 
-    /// Attach the compiled rule list + cosmetic document-start CSS to a configuration.
-    func apply(to configuration: WKWebViewConfiguration) {
-        let controller = configuration.userContentController
+    /// Attach the compiled rule list + cosmetic document-start CSS to a controller.
+    func apply(to controller: WKUserContentController) {
         if let ruleList {
             controller.add(ruleList)
         }
-        if !cosmeticCSS.isEmpty {
-            let script = WKUserScript(
-                source: Self.wrapCosmeticInjection(cosmeticCSS),
-                injectionTime: .atDocumentStart,
-                forMainFrameOnly: false
-            )
-            controller.addUserScript(script)
+        if let cosmeticScript {
+            controller.addUserScript(cosmeticScript)
         }
     }
 
     // MARK: - Internals
 
+    private func adopt(list: WKContentRuleList, css: String, digest: String?, error: String?) {
+        ruleList = list
+        cosmeticCSS = css
+        cosmeticScript = css.contains("{") ? Self.makeCosmeticScript(css) : nil
+        installedDigest = digest
+        lastError = error
+        isReady = true
+        revision += 1
+    }
+
+    private func lookupRuleList() async -> WKContentRuleList? {
+        await withCheckedContinuation { continuation in
+            guard let store else {
+                continuation.resume(returning: nil)
+                return
+            }
+            store.lookUpContentRuleList(forIdentifier: Self.listIdentifier) { list, _ in
+                continuation.resume(returning: list)
+            }
+        }
+    }
+
     private func compileRuleList(json: String) async throws -> WKContentRuleList {
         try await withCheckedThrowingContinuation { continuation in
-            store?.compileContentRuleList(
+            guard let store else {
+                continuation.resume(throwing: ContentRuleError.storeUnavailable)
+                return
+            }
+            store.compileContentRuleList(
                 forIdentifier: Self.listIdentifier,
                 encodedContentRuleList: json
             ) { list, error in
@@ -76,43 +162,96 @@ final class ContentRuleStore: ObservableObject {
         }
     }
 
-    private static func loadBundledFilters() throws -> String {
+    private static func bundledFilterCount() -> Int {
         let names = ["easylist", "easyprivacy", "ublock-filters"]
-        var combined = ""
+        return names.reduce(0) { count, name in
+            let url = Bundle.main.url(forResource: name, withExtension: "txt", subdirectory: "Filters")
+                ?? Bundle.main.url(forResource: name, withExtension: "txt")
+            return count + (url == nil ? 0 : 1)
+        }
+    }
+
+    private static func loadBundledFilterData() throws -> Data {
+        let names = ["easylist", "easyprivacy", "ublock-filters"]
+        var data = Data()
         var found = 0
 
         for name in names {
             if let url = Bundle.main.url(forResource: name, withExtension: "txt", subdirectory: "Filters")
                 ?? Bundle.main.url(forResource: name, withExtension: "txt")
             {
-                let text = try String(contentsOf: url, encoding: .utf8)
-                combined.append(text)
-                combined.append("\n")
+                data.append(try Data(contentsOf: url))
+                data.append(0x0A)
                 found += 1
             }
         }
 
-        // Fallback sample so the app boots without full lists checked in.
         if found == 0 {
             if let sample = Bundle.main.url(forResource: "sample-filters", withExtension: "txt", subdirectory: "Filters")
                 ?? Bundle.main.url(forResource: "sample-filters", withExtension: "txt")
             {
-                combined = try String(contentsOf: sample, encoding: .utf8)
-            } else {
-                combined = Self.embeddedSampleFilters
+                return try Data(contentsOf: sample)
             }
+            return Data(embeddedSampleFilters.utf8)
         }
 
-        return combined
+        return data
+    }
+
+    private static func fingerprint(_ data: Data) -> String {
+        var hasher = SHA256()
+        hasher.update(data: Data(cacheVersion.utf8))
+        hasher.update(data: data)
+        let digest = hasher.finalize()
+        var hex = String()
+        hex.reserveCapacity(SHA256.Digest.byteCount * 2)
+        let digits: [Character] = Array("0123456789abcdef")
+        for byte in digest {
+            hex.append(digits[Int(byte >> 4)])
+            hex.append(digits[Int(byte & 0x0f)])
+        }
+        return hex
+    }
+
+    private static func cacheDirectory() -> URL {
+        let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Dormouse", isDirectory: true)
+        try? FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
+        return base
+    }
+
+    private static func readCachedCSS(digest: String) async -> String? {
+        let dir = cacheDirectory()
+        return await Task.detached(priority: .userInitiated) {
+            let hashURL = dir.appendingPathComponent("rules.sha256")
+            let cssURL = dir.appendingPathComponent("cosmetic.css")
+            guard let stored = try? String(contentsOf: hashURL, encoding: .utf8),
+                  stored == digest,
+                  let css = try? String(contentsOf: cssURL, encoding: .utf8)
+            else {
+                return nil
+            }
+            return css
+        }.value
+    }
+
+    private static func writeCache(digest: String, css: String) async {
+        let dir = cacheDirectory()
+        await Task.detached(priority: .utility) {
+            let hashURL = dir.appendingPathComponent("rules.sha256")
+            let cssURL = dir.appendingPathComponent("cosmetic.css")
+            try? digest.write(to: hashURL, atomically: true, encoding: .utf8)
+            try? css.write(to: cssURL, atomically: true, encoding: .utf8)
+        }.value
     }
 
     /// Inject cosmetics before first paint without relying on extension content scripts.
-    private static func wrapCosmeticInjection(_ css: String) -> String {
+    private static func makeCosmeticScript(_ css: String) -> WKUserScript {
         let escaped = css
             .replacingOccurrences(of: "\\", with: "\\\\")
             .replacingOccurrences(of: "`", with: "\\`")
             .replacingOccurrences(of: "$", with: "\\$")
-        return """
+        let source = """
         (function() {
           if (window.__dormouseCosmetics) return;
           window.__dormouseCosmetics = true;
@@ -123,6 +262,7 @@ final class ContentRuleStore: ObservableObject {
           (document.documentElement || document.head || document).appendChild(style);
         })();
         """
+        return WKUserScript(source: source, injectionTime: .atDocumentStart, forMainFrameOnly: false)
     }
 
     static let embeddedSampleFilters = """
@@ -142,8 +282,17 @@ final class ContentRuleStore: ObservableObject {
 
 enum ContentRuleError: LocalizedError {
     case compilationReturnedNil
+    case invalidFilterEncoding
+    case storeUnavailable
 
     var errorDescription: String? {
-        "WKContentRuleListStore returned nil without an error"
+        switch self {
+        case .compilationReturnedNil:
+            "WKContentRuleListStore returned nil without an error"
+        case .invalidFilterEncoding:
+            "Filter lists are not valid UTF-8"
+        case .storeUnavailable:
+            "WKContentRuleListStore.default() is unavailable"
+        }
     }
 }

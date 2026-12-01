@@ -7,6 +7,38 @@ enum RustBridge {
         return String(cString: c)
     }
 
+    /// Compile blocking JSON and generic cosmetic CSS in one pass.
+    static func compileFilters(_ filterText: String) throws -> CompiledFilters {
+        if filterText.isEmpty {
+            return CompiledFilters(json: "[]", css: "")
+        }
+        // `withUTF8` is mutating on the current SDK, so the parameter can't be used directly.
+        var text = filterText
+        return try text.withUTF8 { buffer in
+            guard let base = buffer.baseAddress else {
+                return CompiledFilters(json: "[]", css: "")
+            }
+            let ptr = UnsafePointer<CChar>(OpaquePointer(base))
+            var json = DormouseString()
+            var css = DormouseString()
+            var err = DormouseString()
+            let rc = dormouse_compile_filters(ptr, buffer.count, &json, &css, &err)
+            defer {
+                dormouse_string_free(&json)
+                dormouse_string_free(&css)
+                dormouse_string_free(&err)
+            }
+            if rc != 0 {
+                let message = string(from: err) ?? "content rule compile failed"
+                throw RustBridgeError.compileFailed(message)
+            }
+            return CompiledFilters(
+                json: string(from: json) ?? "[]",
+                css: string(from: css) ?? ""
+            )
+        }
+    }
+
     /// Compile Adblock/uBlock filter text into WKContentRuleList JSON.
     static func compileContentRules(_ filterText: String) throws -> String {
         try withDormouseString(filterText) { ptr, len in
@@ -59,7 +91,11 @@ enum RustBridge {
     private static func string(from s: DormouseString) -> String? {
         guard let ptr = s.ptr else { return nil }
         if s.len == 0 { return "" }
-        return String(cString: ptr)
+        let bytes = UnsafeBufferPointer(
+            start: UnsafeRawPointer(ptr).assumingMemoryBound(to: UInt8.self),
+            count: s.len
+        )
+        return String(decoding: bytes, as: UTF8.self)
     }
 
     private static func withDormouseString<T>(
@@ -70,6 +106,11 @@ enum RustBridge {
             try body(ptr, text.utf8.count)
         }
     }
+}
+
+struct CompiledFilters: Sendable {
+    var json: String
+    var css: String
 }
 
 enum RustBridgeError: LocalizedError {

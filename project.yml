@@ -5,6 +5,9 @@ options:
     macOS: "14.0"
   createIntermediateGroups: true
   groupSortPosition: top
+  # XcodeGen labels Icon Composer bundles wrapper.icon, which actool ignores.
+  # macOS 27 only shows a Dock icon compiled from folder.iconcomposer.icon.
+  postGenCommand: /usr/bin/perl -0pi -e 's/lastKnownFileType = wrapper\.icon;/lastKnownFileType = folder.iconcomposer.icon;/g' Dormouse.xcodeproj/project.pbxproj
 
 settings:
   base:
@@ -51,6 +54,7 @@ targets:
           - "-framework"
           - "Security"
         ENABLE_PREVIEWS: YES
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         CODE_SIGN_ENTITLEMENTS: Dormouse/Dormouse.entitlements
         LD_RUNPATH_SEARCH_PATHS:
           - "$(inherited)"
@@ -59,7 +63,13 @@ targets:
       - name: Build Rust dormouse_core
         script: |
           set -euo pipefail
-          "${SRCROOT}/scripts/build-rust.sh" release
+          export PATH="${HOME}/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:${PATH}"
+          if [[ -f "${HOME}/.cargo/env" ]]; then
+            # shellcheck source=/dev/null
+            source "${HOME}/.cargo/env"
+          fi
+          # Pass Xcode CONFIGURATION through; script maps Debug→debug, else release.
+          "${SRCROOT}/scripts/build-rust.sh"
         basedOnDependencyAnalysis: false
         outputFiles:
           - $(SRCROOT)/Dormouse/Bridging/Generated/libdormouse_core.a

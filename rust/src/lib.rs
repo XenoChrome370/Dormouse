@@ -10,4 +10,4 @@ mod ffi;
 mod filter;
 
 pub use bang::resolve_bang;
-pub use filter::{compile_content_rules, compile_cosmetic_css, ContentRuleCompiler};
+pub use filter::{compile_content_rules, compile_cosmetic_css, compile_filters, ContentRuleCompiler};

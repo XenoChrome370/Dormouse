@@ -21,6 +21,8 @@ final class ExtensionRuntime {
     /// Isolated WKWebView used solely for the extension popup / options page.
     private(set) var popupWebView: WKWebView?
     private var contentScriptUserScripts: [WKUserScript] = []
+    private var scriptSourceCache: [String: String] = [:]
+    private var scriptsByPage: [String: [WKUserScript]] = [:]
 
     init(metadata: ExtensionMetadata) {
         self.metadata = metadata
@@ -44,7 +46,6 @@ final class ExtensionRuntime {
         config.preferences.javaScriptCanOpenWindowsAutomatically = false
 
         let webView = WKWebView(frame: .zero, configuration: config)
-        webView.setValue(false, forKey: "drawsBackground")
 
         if let relative = metadata.popupRelativePath {
             let popupURL = metadata.directoryURL.appendingPathComponent(relative)
@@ -58,9 +59,14 @@ final class ExtensionRuntime {
 
     /// Build content-script user scripts for a matching page.
     /// Called only when host-rule activation is explicitly enabled.
-    func contentScripts(for url: URL) -> [WKUserScript] {
+    func contentScripts(for url: URL, hostActivationAllowed: Bool = false) -> [WKUserScript] {
         lastInteraction = .now
-        guard metadata.hostActivationEnabled else { return [] }
+        guard hostActivationAllowed || metadata.hostActivationEnabled else { return [] }
+
+        let pageKey = "\(url.scheme ?? "")://\(url.host ?? "")\(url.path)"
+        if let cached = scriptsByPage[pageKey] {
+            return cached
+        }
 
         let href = url.absoluteString
         var scripts: [WKUserScript] = []
@@ -70,12 +76,9 @@ final class ExtensionRuntime {
                 continue
             }
             for file in entry.js ?? [] {
-                let scriptURL = metadata.directoryURL.appendingPathComponent(file)
-                guard let source = try? String(contentsOf: scriptURL, encoding: .utf8) else {
-                    continue
-                }
+                guard let source = scriptSource(file) else { continue }
                 let injectionTime: WKUserScriptInjectionTime =
-                    (entry.runAt == "document_start") ? .atDocumentStart : .atDocumentEnd
+                    entry.runAt == "document_start" ? .atDocumentStart : .atDocumentEnd
                 let userScript = WKUserScript(
                     source: source,
                     injectionTime: injectionTime,
@@ -83,13 +86,45 @@ final class ExtensionRuntime {
                 )
                 scripts.append(userScript)
             }
+            // CSS content scripts → document-start style injection (same path as cosmetics).
+            for file in entry.css ?? [] {
+                guard let css = scriptSource(file) else { continue }
+                let escaped = css
+                    .replacingOccurrences(of: "\\", with: "\\\\")
+                    .replacingOccurrences(of: "`", with: "\\`")
+                    .replacingOccurrences(of: "$", with: "\\$")
+                let source = """
+                (function(){
+                  const s=document.createElement('style');
+                  s.setAttribute('data-dormouse-ext','\(metadata.id)');
+                  s.textContent=`\(escaped)`;
+                  (document.documentElement||document.head||document).appendChild(s);
+                })();
+                """
+                scripts.append(
+                    WKUserScript(source: source, injectionTime: .atDocumentStart, forMainFrameOnly: !(entry.allFrames ?? false))
+                )
+            }
         }
 
         contentScriptUserScripts = scripts
+        scriptsByPage[pageKey] = scripts
         if !scripts.isEmpty {
             state = .active
         }
         return scripts
+    }
+
+    private func scriptSource(_ relativePath: String) -> String? {
+        if let cached = scriptSourceCache[relativePath] {
+            return cached
+        }
+        let scriptURL = metadata.directoryURL.appendingPathComponent(relativePath)
+        guard let source = try? String(contentsOf: scriptURL, encoding: .utf8) else {
+            return nil
+        }
+        scriptSourceCache[relativePath] = source
+        return source
     }
 
     func noteInteraction() {
@@ -105,6 +140,8 @@ final class ExtensionRuntime {
         popupWebView?.configuration.userContentController.removeAllUserScripts()
         popupWebView = nil
         contentScriptUserScripts.removeAll()
+        scriptSourceCache.removeAll()
+        scriptsByPage.removeAll()
         state = .dormant
         lastInteraction = .distantPast
     }
@@ -117,19 +154,32 @@ final class ExtensionRuntime {
 
 /// Minimal Chrome-compatible match-pattern checker (`*://*.example.com/*`).
 enum HostMatcher {
+    private static let lock = NSLock()
+    private static var cache: [String: NSRegularExpression] = [:]
+
     static func matches(pattern: String, url: String) -> Bool {
         if pattern == "<all_urls>" { return true }
-
-        // Convert match pattern to a simple regex.
-        var regex = NSRegularExpression.escapedPattern(for: pattern)
-        regex = regex
-            .replacingOccurrences(of: "\\*", with: ".*")
-        regex = "^\(regex)$"
-
-        guard let expression = try? NSRegularExpression(pattern: regex) else {
-            return false
-        }
+        guard let expression = compiled(pattern) else { return false }
         let range = NSRange(url.startIndex..<url.endIndex, in: url)
-        return expression.firstMatch(in: url, range: range) != nil
+        return expression.firstMatch(in: url, options: [], range: range) != nil
+    }
+
+    private static func compiled(_ pattern: String) -> NSRegularExpression? {
+        lock.lock()
+        defer { lock.unlock() }
+        if let cached = cache[pattern] {
+            return cached
+        }
+        // `*.example.com` should also match the apex host.
+        var normalized = pattern.replacingOccurrences(of: "://*.", with: "://(*.)?")
+        var regex = NSRegularExpression.escapedPattern(for: normalized)
+        regex = regex.replacingOccurrences(of: "\\(\\*\\.\\)\\?", with: "([^/]+\\.)?")
+        regex = regex.replacingOccurrences(of: "\\*", with: ".*")
+        regex = "^\(regex)$"
+        guard let expression = try? NSRegularExpression(pattern: regex, options: [.caseInsensitive]) else {
+            return nil
+        }
+        cache[pattern] = expression
+        return expression
     }
 }

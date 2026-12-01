@@ -6,7 +6,7 @@ use std::ptr;
 use std::slice;
 
 use crate::bang::resolve_bang;
-use crate::filter::{compile_content_rules, compile_cosmetic_css};
+use crate::filter::{compile_content_rules, compile_cosmetic_css, compile_filters};
 
 #[repr(C)]
 pub struct DormouseString {
@@ -23,8 +23,19 @@ impl DormouseString {
     }
 
     fn from_str(s: &str) -> Self {
-        let c = CString::new(s).unwrap_or_default();
-        let len = c.as_bytes().len();
+        Self::from_owned(s.to_owned())
+    }
+
+    /// Moves `value` into a C string without a second copy of the bytes.
+    fn from_owned(value: String) -> Self {
+        let mut bytes = value.into_bytes();
+        if bytes.iter().any(|&b| b == 0) {
+            bytes.retain(|&b| b != 0);
+        }
+        bytes.push(0);
+        let len = bytes.len() - 1;
+        // Safety: buffer is nul-terminated and contains no interior nul.
+        let c = unsafe { CString::from_vec_unchecked(bytes) };
         Self {
             ptr: c.into_raw(),
             len,
@@ -46,6 +57,15 @@ fn write_out(out: *mut DormouseString, value: &str) {
     }
     unsafe {
         *out = DormouseString::from_str(value);
+    }
+}
+
+fn write_owned(out: *mut DormouseString, value: String) {
+    if out.is_null() {
+        return;
+    }
+    unsafe {
+        *out = DormouseString::from_owned(value);
     }
 }
 
@@ -74,7 +94,45 @@ pub unsafe extern "C" fn dormouse_compile_content_rules(
 
     match compile_content_rules(text) {
         Ok(json) => {
-            write_out(out_json, &json);
+            write_owned(out_json, json);
+            0
+        }
+        Err(e) => {
+            write_err(out_error, &e);
+            1
+        }
+    }
+}
+
+/// Compile WKContentRuleList JSON and generic cosmetic CSS in one pass.
+/// Returns 0 on success.
+#[no_mangle]
+pub unsafe extern "C" fn dormouse_compile_filters(
+    filter_text: *const c_char,
+    filter_len: usize,
+    out_json: *mut DormouseString,
+    out_css: *mut DormouseString,
+    out_error: *mut DormouseString,
+) -> c_int {
+    if !out_json.is_null() {
+        *out_json = DormouseString::empty();
+    }
+    if !out_css.is_null() {
+        *out_css = DormouseString::empty();
+    }
+    if !out_error.is_null() {
+        *out_error = DormouseString::empty();
+    }
+
+    let Some(text) = read_input(filter_text, filter_len) else {
+        write_err(out_error, "null or invalid UTF-8 filter text");
+        return 1;
+    };
+
+    match compile_filters(text) {
+        Ok(compiled) => {
+            write_owned(out_json, compiled.json);
+            write_owned(out_css, compiled.css);
             0
         }
         Err(e) => {
@@ -105,7 +163,7 @@ pub unsafe extern "C" fn dormouse_compile_cosmetic_css(
 
     match compile_cosmetic_css(text) {
         Ok(css) => {
-            write_out(out_css, &css);
+            write_owned(out_css, css);
             0
         }
         Err(e) => {

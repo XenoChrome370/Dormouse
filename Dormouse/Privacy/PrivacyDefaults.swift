@@ -3,48 +3,46 @@ import WebKit
 
 /// Privacy & anti-fingerprinting defaults applied to every browsing context.
 enum PrivacyDefaults {
-    /// Stripped UA — removes detailed system metrics while remaining compatible.
+    /// Safari-like UA without a product token that itself becomes a fingerprint.
     static let sanitizedUserAgent =
-        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15 Dormouse/0.1"
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15"
+
+    /// One ephemeral store shared by all private tabs in the process so cookies
+    /// work across private tabs the way users expect, without touching the default store.
+    private static let sharedPrivateStore = WKWebsiteDataStore.nonPersistent()
 
     static func makeConfiguration(privateBrowsing: Bool) -> WKWebViewConfiguration {
+        let defaults = UserDefaults.standard
+        let blockThirdParty: Bool
+        if defaults.object(forKey: "dormouse.blockThirdPartyCookies") == nil {
+            blockThirdParty = true
+        } else {
+            blockThirdParty = defaults.bool(forKey: "dormouse.blockThirdPartyCookies")
+        }
+        applyCookiePolicy(blockThirdParty)
         let config = WKWebViewConfiguration()
 
-        // Ephemeral store for Private Windows; standard store otherwise (ITP still applies).
         config.websiteDataStore = privateBrowsing
-            ? .nonPersistent()
+            ? sharedPrivateStore
             : .default()
 
         config.defaultWebpagePreferences.allowsContentJavaScript = true
         config.preferences.isElementFullscreenEnabled = true
-        config.preferences.javaScriptCanOpenWindowsAutomatically = false
+        // Popups still require createWebViewWith; this only allows JS-initiated ones after a gesture.
+        config.preferences.javaScriptCanOpenWindowsAutomatically = true
         config.mediaTypesRequiringUserActionForPlayback = []
 
-        // Upgrade known HTTP → HTTPS where possible.
         if #available(macOS 14.0, *) {
             config.upgradeKnownHostsToHTTPS = true
         }
 
-        // Picture-in-Picture + background audio affordances.
         config.allowsAirPlayForMediaPlayback = true
-        config.preferences.setValue(true, forKey: "allowsPictureInPictureMediaPlayback")
-
-        applyCookiePolicy(to: config.websiteDataStore)
         return config
     }
 
-    /// Block third-party cookies by default (ITP / state partitioning remains on via WKWebsiteDataStore).
-    private static func applyCookiePolicy(to dataStore: WKWebsiteDataStore) {
-        let cookies = dataStore.httpCookieStore
-        // WebKit does not expose a single "block 3p cookies" switch in public API;
-        // we combine Accept Policy via defaults-compatible notification and rely on
-        // ITP (enabled for all non-legacy data stores on modern macOS).
-        cookies.getAllCookies { existing in
-            // No-op read ensures the store is warmed; policy is enforced via preferences plist.
-            _ = existing
-        }
-
-        UserDefaults.standard.set(true, forKey: "WebKitStorageBlockingPolicy")
-        UserDefaults.standard.set(1, forKey: "BlockStoragePolicy") // block third-party
+    /// Prefer WebKit's third-party storage blocking when the setting is on.
+    static func applyCookiePolicy(_ blockThirdParty: Bool) {
+        UserDefaults.standard.set(blockThirdParty, forKey: "WebKitStorageBlockingPolicy")
+        UserDefaults.standard.set(blockThirdParty ? 1 : 0, forKey: "BlockStoragePolicy")
     }
 }

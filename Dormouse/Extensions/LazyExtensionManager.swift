@@ -19,7 +19,17 @@ final class LazyExtensionManager: ObservableObject {
 
     @Published private(set) var extensions: [ExtensionMetadata] = []
     @Published private(set) var activePopupExtensionID: String?
-    @Published var hostActivationGloballyEnabled: Bool = false
+    @Published var hostActivationGloballyEnabled: Bool {
+        didSet {
+            guard hostActivationGloballyEnabled != oldValue else { return }
+            BrowserPreferences.shared.hostActivationGloballyEnabled = hostActivationGloballyEnabled
+            // Drop cached runtimes so the next navigation picks up the new flag.
+            for (id, runtime) in runtimes where id != activePopupExtensionID {
+                runtime.teardown()
+                runtimes.removeValue(forKey: id)
+            }
+        }
+    }
 
     private var runtimes: [String: ExtensionRuntime] = [:]
     private var idleReaper: Timer?
@@ -31,6 +41,7 @@ final class LazyExtensionManager: ObservableObject {
         } else {
             self.searchDirectories = Self.defaultSearchDirectories()
         }
+        self.hostActivationGloballyEnabled = BrowserPreferences.shared.hostActivationGloballyEnabled
         startIdleReaper()
     }
 
@@ -112,17 +123,20 @@ final class LazyExtensionManager: ObservableObject {
         return activateFromToolbar(extensionID: meta.id)
     }
 
+    /// True when any extension is allowed to inject on navigation.
+    var hasHostActivatedExtensions: Bool {
+        hostActivationGloballyEnabled || extensions.contains(where: \.hostActivationEnabled)
+    }
+
     /// Host-rule trigger — content scripts only when explicitly allowed.
     func contentScriptsForNavigation(url: URL) -> [(ExtensionMetadata, [WKUserScript])] {
+        guard hasHostActivatedExtensions else { return [] }
         var result: [(ExtensionMetadata, [WKUserScript])] = []
         for meta in extensions {
-            guard meta.hostActivationEnabled || hostActivationGloballyEnabled else {
-                continue
-            }
-            var updated = meta
-            updated.hostActivationEnabled = true
-            let runtime = runtime(for: updated)
-            let scripts = runtime.contentScripts(for: url)
+            let allowed = meta.hostActivationEnabled || hostActivationGloballyEnabled
+            guard allowed else { continue }
+            let runtime = runtime(for: meta)
+            let scripts = runtime.contentScripts(for: url, hostActivationAllowed: true)
             if !scripts.isEmpty {
                 result.append((meta, scripts))
             }
