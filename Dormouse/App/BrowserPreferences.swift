@@ -83,7 +83,8 @@ final class BrowserPreferences: ObservableObject {
         }
     }
 
-    /// Explicit new-tab pins. A preference, not a visit log. At most eight.
+    /// Sites saved on the new tab, in the order the user arranged them. At most eight.
+    /// Visits never write this list.
     @Published var pinnedShortcuts: [PinnedShortcut] {
         didSet { persistPins() }
     }
@@ -126,7 +127,7 @@ final class BrowserPreferences: ObservableObject {
         } else {
             pinnedShortcuts = []
         }
-        PageConfiguration.clearLegacyStoragePolicy()
+        PageConfiguration.prepareProcess()
     }
 
     func isPinned(_ url: URL) -> Bool {
@@ -151,10 +152,37 @@ final class BrowserPreferences: ObservableObject {
         pinnedShortcuts.removeAll { $0.url == key }
     }
 
+    /// Replaces the saved list. Empty rows are skipped. Returns a message when a row is not a site.
+    func replaceFavorites(_ drafts: [(title: String, address: String)]) -> String? {
+        var next: [PinnedShortcut] = []
+        var seen = Set<String>()
+        for draft in drafts {
+            let title = draft.title.trimmingCharacters(in: .whitespacesAndNewlines)
+            let address = draft.address.trimmingCharacters(in: .whitespacesAndNewlines)
+            if title.isEmpty && address.isEmpty { continue }
+            guard next.count < SessionHistory.tileCap else {
+                return "Favorites holds \(SessionHistory.tileCap) sites."
+            }
+            guard let url = SessionHistory.favoriteURL(from: address) else {
+                return "Enter a site address, like example.com."
+            }
+            let key = url.absoluteString
+            guard seen.insert(key).inserted else {
+                return "That address is already in Favorites."
+            }
+            let host = url.host ?? key
+            let label = String((title.isEmpty ? host : title).prefix(200))
+            next.append(PinnedShortcut(url: key, title: label))
+        }
+        if next != pinnedShortcuts {
+            pinnedShortcuts = next
+        }
+        return nil
+    }
+
     private func persistPins() {
         let data = try? JSONEncoder().encode(pinnedShortcuts)
         UserDefaults.standard.set(data, forKey: Keys.pinnedShortcuts)
-        SessionHistory.shared.noteShortcutPreferencesChanged()
         SessionHistory.postShortcutsChanged()
     }
 }

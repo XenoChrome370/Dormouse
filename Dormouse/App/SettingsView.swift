@@ -630,7 +630,7 @@ private struct PerformanceSettingsPane: View {
                 SettingsControlRow(
                     systemName: "memorychip",
                     title: "Unload background tabs",
-                    subtitle: "Only the tab you just left stays loaded, and only for a moment. Other background tabs release their page immediately. Audio and video keep playing."
+                    subtitle: "Only the tab you just left stays loaded, and only for a moment. Every other background tab drops its page and compositor. Audio, video, and fullscreen keep playing."
                 ) {
                     Toggle("Unload background tabs", isOn: $prefs.lazyLoadBackgroundTabs)
                         .toggleStyle(.switch)

@@ -23,16 +23,19 @@ struct SplitViewContainer: View {
                         pane(id: leftID, focused: tabs.activeTabID == leftID)
                             .frame(width: leftWidth)
                             .frame(maxHeight: .infinity)
+                            .animation(nil, value: tabs.activeTabID)
 
                         splitDivider(totalWidth: geo.size.width)
 
                         pane(id: rightID, focused: tabs.activeTabID == rightID)
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .animation(nil, value: tabs.activeTabID)
                     }
                 }
             } else if let id = tabs.activeTabID {
                 page(for: id)
                     .transaction { $0.animation = nil }
+                    .animation(nil, value: tabs.activeTabID)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 Color(nsColor: .windowBackgroundColor)

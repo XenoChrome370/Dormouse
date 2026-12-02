@@ -1,4 +1,5 @@
 import AppKit
+import ImageIO
 import WebKit
 
 /// Tiny in-memory favicons for the tab strip.
@@ -156,45 +157,18 @@ final class FaviconStore: ObservableObject {
         return payload.removingPercentEncoding?.data(using: .utf8)
     }
 
-    /// Draw into a 32×32 bitmap so a 512px PNG can't stay resident behind a tab.
+    /// A 32px thumbnail. ImageIO never expands the source bitmap into memory.
     private static func thumbnail(from data: Data) -> NSImage? {
-        guard let source = NSImage(data: data),
-              let cg = source.cgImage(forProposedRect: nil, context: nil, hints: nil)
-        else { return nil }
-        let width = cg.width
-        let height = cg.height
-        guard width > 0, height > 0, width <= 1024, height <= 1024 else { return nil }
-
-        let pixels = 32
-        let scale = min(CGFloat(pixels) / CGFloat(width), CGFloat(pixels) / CGFloat(height))
-        let drawW = max(1, floor(CGFloat(width) * scale))
-        let drawH = max(1, floor(CGFloat(height) * scale))
-        guard let rep = NSBitmapImageRep(
-            bitmapDataPlanes: nil,
-            pixelsWide: pixels,
-            pixelsHigh: pixels,
-            bitsPerSample: 8,
-            samplesPerPixel: 4,
-            hasAlpha: true,
-            isPlanar: false,
-            colorSpaceName: .deviceRGB,
-            bytesPerRow: pixels * 4,
-            bitsPerPixel: 32
-        ) else { return nil }
-        // Point size must match the pixel buffer while drawing. A 16pt size on a
-        // 32px buffer scales the context 2× and clips the icon down to a fragment.
-        rep.size = NSSize(width: pixels, height: pixels)
-        NSGraphicsContext.saveGraphicsState()
-        defer { NSGraphicsContext.restoreGraphicsState() }
-        guard let ctx = NSGraphicsContext(bitmapImageRep: rep) else { return nil }
-        NSGraphicsContext.current = ctx
-        ctx.imageInterpolation = .high
-        ctx.cgContext.clear(CGRect(x: 0, y: 0, width: pixels, height: pixels))
-        let origin = CGPoint(x: (CGFloat(pixels) - drawW) / 2, y: (CGFloat(pixels) - drawH) / 2)
-        ctx.cgContext.draw(cg, in: CGRect(origin: origin, size: CGSize(width: drawW, height: drawH)))
-        rep.size = NSSize(width: 16, height: 16)
-        let image = NSImage(size: NSSize(width: 16, height: 16))
-        image.addRepresentation(rep)
-        return image
+        let sourceOptions = [kCGImageSourceShouldCache: false] as CFDictionary
+        guard let source = CGImageSourceCreateWithData(data as CFData, sourceOptions) else { return nil }
+        let thumbOptions = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceThumbnailMaxPixelSize: 32,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true
+        ] as CFDictionary
+        guard let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, thumbOptions) else { return nil }
+        guard cg.width > 0, cg.height > 0, cg.width <= 32, cg.height <= 32 else { return nil }
+        return NSImage(cgImage: cg, size: NSSize(width: 16, height: 16))
     }
 }

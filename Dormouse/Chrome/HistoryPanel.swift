@@ -141,13 +141,13 @@ struct HistoryPanel: View {
                     } else {
                         preferences.pin(url: entry.url, title: entry.title)
                     }
-                } label: {
-                    Image(systemName: pinned ? "pin.fill" : "pin")
+                }                 label: {
+                    Image(systemName: pinned ? "star.fill" : "star")
                         .frame(width: 16, height: 16)
                 }
                 .buttonStyle(.borderless)
                 .disabled(!pinned && preferences.pinnedShortcuts.count >= SessionHistory.tileCap)
-                .help(pinned ? "Unpin" : "Pin to New Tab")
+                .help(pinned ? "Remove from Favorites" : "Add to Favorites")
 
                 Button(role: .destructive) {
                     history.remove(url: entry.url)

@@ -93,8 +93,6 @@ enum StartPage {
     --field-focus: #ffffff;
     --accent: #007aff;
     --accent-ring: rgba(0, 122, 255, 0.32);
-    --key-bg: rgba(255, 255, 255, 0.72);
-    --key-stroke: rgba(0, 0, 0, 0.06);
     --tile: #ffffff;
     --tile-stroke: rgba(0, 0, 0, 0.06);
     --pill: rgba(60, 60, 67, 0.72);
@@ -111,8 +109,6 @@ enum StartPage {
       --field-focus: rgba(255, 255, 255, 0.14);
       --accent: #0a84ff;
       --accent-ring: rgba(10, 132, 255, 0.45);
-      --key-bg: rgba(255, 255, 255, 0.08);
-      --key-stroke: rgba(255, 255, 255, 0.1);
       --tile: rgba(255, 255, 255, 0.08);
       --tile-stroke: rgba(255, 255, 255, 0.08);
       --pill: rgba(235, 235, 245, 0.7);
@@ -140,8 +136,6 @@ enum StartPage {
     --field-focus: rgba(255, 255, 255, 0.14);
     --accent: #64b5ff;
     --accent-ring: rgba(100, 181, 255, 0.4);
-    --key-bg: rgba(255, 255, 255, 0.08);
-    --key-stroke: rgba(255, 255, 255, 0.1);
     --tile: rgba(255, 255, 255, 0.08);
     --tile-stroke: rgba(255, 255, 255, 0.08);
     --pill: rgba(235, 235, 245, 0.78);
@@ -181,15 +175,6 @@ enum StartPage {
     letter-spacing: -0.022em;
     line-height: 1.1;
   }
-
-  .tagline {
-    margin: 6px 0 0;
-    color: var(--muted);
-    font-size: 13px;
-    letter-spacing: -0.011em;
-  }
-
-  body.private .tagline { display: none; }
 
   .meta {
     display: none;
@@ -261,60 +246,66 @@ enum StartPage {
     box-shadow: 0 0 0 3px var(--accent-ring);
   }
 
-  .hints {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: center;
-    gap: 8px 18px;
-    margin: 22px 0 0;
-    padding: 0;
-    list-style: none;
-    color: var(--muted);
-    font-size: 12px;
-    user-select: none;
-  }
-
-  .hints li {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-  }
-
-  kbd {
-    font: 600 11px/1 -apple-system, BlinkMacSystemFont, sans-serif;
-    color: var(--fg);
-    padding: 3px 5px 2px;
-    border-radius: 5px;
-    background: var(--key-bg);
-    box-shadow: inset 0 0 0 1px var(--key-stroke);
-  }
-
   ::selection { background: var(--accent-ring); }
 
-  .shortcuts[hidden] { display: none !important; }
-
-  .shortcuts:not([hidden]) {
+  .shortcuts {
     display: flex;
-    flex-wrap: wrap;
-    justify-content: center;
-    gap: 2px 0;
+    flex-direction: column;
+    align-items: center;
     width: min(560px, 100%);
     margin: 26px 0 0;
-    padding: 0;
   }
 
-  .shortcuts:not([hidden])::before {
-    content: "Favorites";
-    flex: 1 0 100%;
+  body.private .shortcuts { display: none !important; }
+
+  .shortcuts-head {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
     margin: 0 0 8px;
-    text-align: center;
+  }
+
+  .shortcuts-head span {
     font-size: 13px;
     font-weight: 600;
     letter-spacing: -0.01em;
     color: var(--muted);
   }
 
-  body.private .shortcuts { display: none !important; }
+  .shortcuts-head button {
+    margin: 0;
+    padding: 2px 6px;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--accent);
+    font: 600 12px/1.2 -apple-system, BlinkMacSystemFont, sans-serif;
+    cursor: pointer;
+  }
+
+  .shortcuts-head button:hover,
+  .shortcuts-head button:focus-visible {
+    background: color-mix(in srgb, var(--accent) 12%, transparent);
+    outline: none;
+  }
+
+  .shortcut-empty {
+    margin: 0;
+    color: var(--faint);
+    font-size: 12px;
+  }
+
+  .shortcut-empty[hidden] { display: none !important; }
+
+  #shortcut-row {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    width: 100%;
+  }
+
+  #shortcut-row:empty { display: none; }
 
   .shortcut {
     position: relative;
@@ -396,7 +387,6 @@ enum StartPage {
   <img class="mark dark" src="mark-dark.png" alt="" draggable="false">
   <img class="mark light" src="mark-light.png" alt="" draggable="false">
   <h1>Dormouse</h1>
-  <p class="tagline">Background tabs load when you open them.</p>
   <p class="meta">
     <span class="pill"><i></i>Private</span>
   </p>
@@ -409,16 +399,19 @@ enum StartPage {
       <input id="q" type="text" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="Search or enter website name">
     </label>
   </form>
-  <nav id="shortcuts" class="shortcuts" aria-label="Favorites" hidden></nav>
-  <ul class="hints">
-    <li><kbd>⌘</kbd><kbd>L</kbd> Address field</li>
-    <li><kbd>⌘</kbd><kbd>T</kbd> New tab</li>
-    <li><kbd>⌘</kbd><kbd>⇧</kbd><kbd>N</kbd> Private tab</li>
-  </ul>
+  <nav id="shortcuts" class="shortcuts" aria-label="Favorites">
+    <div class="shortcuts-head">
+      <span>Favorites</span>
+      <button type="button" id="edit-favorites">Add</button>
+    </div>
+    <p id="shortcut-empty" class="shortcut-empty" hidden>No favorites yet.</p>
+    <div id="shortcut-row"></div>
+  </nav>
 </main>
 <script>
   (function () {
     var field = document.getElementById("q");
+    var edit = document.getElementById("edit-favorites");
 
     function post(message) {
       if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.dormouse) {
@@ -433,16 +426,21 @@ enum StartPage {
       post(q);
     });
 
+    if (edit) {
+      edit.addEventListener("click", function () {
+        post("__dormouse_edit__");
+      });
+    }
+
     window.dormouseRenderShortcuts = function (items) {
-      var row = document.getElementById("shortcuts");
-      if (!row) return;
+      var row = document.getElementById("shortcut-row");
+      var empty = document.getElementById("shortcut-empty");
+      if (!row || !empty) return;
       row.replaceChildren();
-      if (!items || !items.length) {
-        row.hidden = true;
-        return;
-      }
-      row.hidden = false;
-      items.forEach(function (item) {
+      var list = items || [];
+      empty.hidden = list.length > 0;
+      if (edit) edit.textContent = list.length ? "Edit" : "Add";
+      list.forEach(function (item) {
         var tile = document.createElement("button");
         tile.type = "button";
         tile.className = "shortcut";
@@ -459,26 +457,13 @@ enum StartPage {
         var tools = document.createElement("div");
         tools.className = "tools";
 
-        if (!item.pinned && item.canPin) {
-          var pin = document.createElement("button");
-          pin.type = "button";
-          pin.textContent = "\u2605";
-          pin.title = "Pin";
-          pin.addEventListener("click", function (event) {
-            event.stopPropagation();
-            post("__dormouse_pin__:" + (item.url || ""));
-          });
-          tools.appendChild(pin);
-        }
-
         var remove = document.createElement("button");
         remove.type = "button";
         remove.textContent = "\u00d7";
-        remove.title = item.pinned ? "Unpin" : "Hide";
+        remove.title = "Remove";
         remove.addEventListener("click", function (event) {
           event.stopPropagation();
-          if (item.pinned) post("__dormouse_unpin__:" + (item.url || ""));
-          else post("__dormouse_hide__:" + (item.host || ""));
+          post("__dormouse_remove__:" + (item.url || ""));
         });
         tools.appendChild(remove);
 

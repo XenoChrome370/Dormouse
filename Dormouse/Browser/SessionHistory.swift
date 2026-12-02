@@ -23,7 +23,6 @@ struct ShortcutTile: Equatable {
     var url: URL
     var title: String
     var host: String
-    var pinned: Bool
 
     var monogram: String {
         var source = host
@@ -38,16 +37,15 @@ struct ShortcutTile: Equatable {
 /// Commands the staged new-tab page posts through the existing `dormouse` handler.
 enum StartPageCommand {
     static let open = "__dormouse_open__:"
-    static let pin = "__dormouse_pin__:"
-    static let unpin = "__dormouse_unpin__:"
-    static let hide = "__dormouse_hide__:"
+    static let remove = "__dormouse_remove__:"
+    static let edit = "__dormouse_edit__"
 }
 
 /// Visit log for this launch only.
 ///
 /// Caps are deliberate: 400 unique pages, no disk, no bodies, no favicons.
 /// Private tabs never enter the list. Quit drops the process and the log with it.
-/// Explicit pins live in `BrowserPreferences`, not here.
+/// Favorites live in `BrowserPreferences`, not here.
 @MainActor
 final class SessionHistory: ObservableObject {
     static let shared = SessionHistory()
@@ -57,11 +55,6 @@ final class SessionHistory: ObservableObject {
     nonisolated static let suggestionCap = 6
 
     @Published private(set) var entries: [HistoryEntry] = []
-
-    /// Hosts removed from the new-tab row for this launch.
-    private var hiddenHosts: Set<String> = []
-    /// Last tile URL list that was announced. Unchanged rankings skip a script injection.
-    private var announcedTileSignature: [String] = []
 
     func record(url: URL, title: String, isPrivate: Bool) {
         guard !isPrivate else { return }
@@ -94,7 +87,6 @@ final class SessionHistory: ObservableObject {
             }
         }
         entries = next
-        announceTileChangeIfNeeded()
     }
 
     func remove(url: URL) {
@@ -102,23 +94,12 @@ final class SessionHistory: ObservableObject {
         let next = entries.filter { $0.url.absoluteString != normalized.absoluteString }
         guard next.count != entries.count else { return }
         entries = next
-        announceTileChangeIfNeeded()
     }
 
-    /// Drops the visit log and session hides. Pins are a preference and stay.
+    /// Drops the visit log for this launch. Favorites are a preference and stay.
     func clear() {
-        guard !entries.isEmpty || !hiddenHosts.isEmpty else { return }
+        guard !entries.isEmpty else { return }
         entries = []
-        hiddenHosts = []
-        announceTileChangeIfNeeded()
-    }
-
-    func hide(host: String) {
-        let key = host.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !key.isEmpty, key.count <= 253 else { return }
-        guard !key.contains("/"), !key.contains(" "), !key.contains("\\"), !key.contains(":") else { return }
-        guard hiddenHosts.insert(key).inserted else { return }
-        announceTileChangeIfNeeded()
     }
 
     func title(for url: URL) -> String? {
@@ -168,57 +149,33 @@ final class SessionHistory: ObservableObject {
         }
     }
 
-    /// Pins first, then the busiest hosts this launch. At most `tileCap` tiles.
+    /// Saved favorites only, in the order the user arranged them.
     func shortcutTiles(pins: [PinnedShortcut]) -> [ShortcutTile] {
-        var tiles: [ShortcutTile] = []
-        var usedHosts = Set<String>()
-        for pin in pins.prefix(Self.tileCap) {
-            guard let url = URL(string: pin.url), let normalized = Self.normalize(url) else { continue }
+        pins.prefix(Self.tileCap).compactMap { pin in
+            guard let url = URL(string: pin.url), let normalized = Self.normalize(url) else { return nil }
             let host = normalized.host ?? ""
             let title = pin.title.isEmpty ? (host.isEmpty ? normalized.absoluteString : host) : pin.title
-            tiles.append(ShortcutTile(url: normalized, title: title, host: host, pinned: true))
-            if !host.isEmpty {
-                usedHosts.insert(host)
-            }
+            return ShortcutTile(url: normalized, title: title, host: host)
         }
-        guard tiles.count < Self.tileCap else { return tiles }
-
-        let grouped = Dictionary(grouping: entries, by: \.host)
-        var ranked: [(String, Int, HistoryEntry)] = []
-        ranked.reserveCapacity(grouped.count)
-        for (host, rows) in grouped {
-            guard !host.isEmpty, !usedHosts.contains(host), !hiddenHosts.contains(host) else { continue }
-            let visits = rows.reduce(0) { $0 + $1.visitCount }
-            guard let latest = rows.max(by: { $0.lastVisited < $1.lastVisited }) else { continue }
-            ranked.append((host, visits, latest))
-        }
-        ranked.sort { lhs, rhs in
-            if lhs.1 != rhs.1 { return lhs.1 > rhs.1 }
-            return lhs.2.lastVisited > rhs.2.lastVisited
-        }
-        for item in ranked {
-            if tiles.count >= Self.tileCap { break }
-            tiles.append(
-                ShortcutTile(
-                    url: item.2.url,
-                    title: item.2.title,
-                    host: item.0,
-                    pinned: false
-                )
-            )
-        }
-        return tiles
     }
 
-    static func shortcutScript(for tiles: [ShortcutTile], canPin: Bool) -> String {
+    /// An http(s) address for a favorite. A bare host gets `https`.
+    static func favoriteURL(from raw: String) -> URL? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed.count <= 2048 else { return nil }
+        guard !trimmed.contains(where: { $0.isWhitespace }) else { return nil }
+        let withScheme = trimmed.contains("://") ? trimmed : "https://" + trimmed
+        guard let url = URL(string: withScheme) else { return nil }
+        return normalize(url)
+    }
+
+    static func shortcutScript(for tiles: [ShortcutTile]) -> String {
         let objects: [[String: Any]] = tiles.map { tile in
             [
                 "url": tile.url.absoluteString,
                 "title": tile.title,
                 "host": tile.host,
-                "pinned": tile.pinned,
                 "monogram": tile.monogram,
-                "canPin": canPin && !tile.pinned,
             ]
         }
         let data = (try? JSONSerialization.data(withJSONObject: objects)) ?? Data("[]".utf8)
@@ -277,21 +234,6 @@ final class SessionHistory: ObservableObject {
         }
         if path.isEmpty { return host }
         return host + path
-    }
-
-    /// Keeps the "tiles changed" snapshot aligned with pins so the next visit
-    /// does not inject the new-tab page again for a change we already applied.
-    func noteShortcutPreferencesChanged() {
-        announcedTileSignature = shortcutTiles(pins: BrowserPreferences.shared.pinnedShortcuts)
-            .map(\.url.absoluteString)
-    }
-
-    private func announceTileChangeIfNeeded() {
-        let signature = shortcutTiles(pins: BrowserPreferences.shared.pinnedShortcuts)
-            .map(\.url.absoluteString)
-        guard signature != announcedTileSignature else { return }
-        announcedTileSignature = signature
-        Self.postShortcutsChanged()
     }
 
     static func postShortcutsChanged() {

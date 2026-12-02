@@ -626,4 +626,5 @@ extension Notification.Name {
     static let dormouseFindPrevious = Notification.Name("dormouse.findPrevious")
     static let dormouseShowHistory = Notification.Name("dormouse.showHistory")
     static let dormouseShortcutsChanged = Notification.Name("dormouse.shortcutsChanged")
+    static let dormouseEditFavorites = Notification.Name("dormouse.editFavorites")
 }

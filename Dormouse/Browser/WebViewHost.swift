@@ -31,7 +31,9 @@ private final class WKContainerView: NSView {
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         autoresizingMask = [.width, .height]
-        wantsLayer = true
+        // The hosting window is already layer-backed. A second page-sized layer
+        // here is another IOSurface the window server has to keep. WKWebView
+        // owns the only surface this container needs.
     }
 
     @available(*, unavailable)

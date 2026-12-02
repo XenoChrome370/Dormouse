@@ -25,6 +25,7 @@ private struct BrowserChrome: View {
     @ObservedObject var contentRules: ContentRuleStore
     @StateObject private var omnibox = OmniboxPresenter()
     @State private var showFindBar = false
+    @State private var editingFavorites = false
     @State private var chromeInsets = WindowChromeInsets()
     @State private var omniboxFrame: CGRect = .zero
 
@@ -96,6 +97,14 @@ private struct BrowserChrome: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: .dormouseShortcutsChanged)) { _ in
             tabs.refreshVisibleStartPageShortcuts()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .dormouseEditFavorites)) { note in
+            if let manager = note.object as? TabManager, manager !== tabs { return }
+            if note.object == nil, FocusedBrowser.tabs !== tabs { return }
+            editingFavorites = true
+        }
+        .sheet(isPresented: $editingFavorites) {
+            FavoritesEditor()
         }
     }
 
