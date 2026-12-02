@@ -21,6 +21,13 @@ struct TabBar: View {
 
     @State private var hoveredTabID: UUID?
     @State private var draggingTabID: UUID?
+    @Namespace private var tabSelection
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    /// Tab open/close and tab selection share one motion. Reduce Motion keeps the jump.
+    private var stripMotion: Animation? {
+        reduceMotion ? nil : TabManager.tabStripAnimation
+    }
 
     var body: some View {
         switch placement {
@@ -125,7 +132,13 @@ struct TabBar: View {
                     .frame(maxWidth: layout.scrolls ? .infinity : min(layout.contentWidth, available))
                     .onChange(of: tabs.activeTabID) { _, id in
                         guard layout.scrolls, let id else { return }
-                        proxy.scrollTo(id, anchor: .center)
+                        if reduceMotion {
+                            proxy.scrollTo(id, anchor: .center)
+                        } else {
+                            withAnimation(TabManager.tabStripAnimation) {
+                                proxy.scrollTo(id, anchor: .center)
+                            }
+                        }
                     }
                 }
 
@@ -144,10 +157,23 @@ struct TabBar: View {
         return max(0, tabs.tabs.count - 1)
     }
 
+    /// Chips stay in tab order, and the address field is a separate slot drawn on top.
+    /// Selecting a tab slides that slot; the chip it leaves fades into the row.
     private func strip(_ layout: TabStripLayout) -> some View {
-        HStack(spacing: 2) {
-            ForEach(tabsBeforeActive) { tab in
-                inactiveTab(tab, width: layout.inactiveWidth)
+        let activeIndex = tabs.tabs.firstIndex(where: { $0.id == tabs.activeTabID })
+        return TabStripStack(
+            activeIndex: activeIndex,
+            inactiveWidth: layout.inactiveWidth,
+            activeWidth: layout.activeWidth
+        ) {
+            ForEach(tabs.tabs) { tab in
+                let active = tab.id == tabs.activeTabID
+                tabControl(tab, placement: .top)
+                    .frame(width: layout.inactiveWidth, height: 32)
+                    .opacity(active ? 0 : 1)
+                    .allowsHitTesting(!active)
+                    .accessibilityHidden(active)
+                    .id(tab.id)
             }
             if let active = tabs.activeTab {
                 ActiveTabSlot(
@@ -157,38 +183,11 @@ struct TabBar: View {
                     palette: palette,
                     draggingTabID: $draggingTabID
                 )
-                .frame(width: layout.activeWidth)
-                .overlay(alignment: .leading) {
-                    Color.clear
-                        .frame(width: 1, height: 1)
-                        .id(active.id)
-                }
-            }
-            ForEach(tabsAfterActive) { tab in
-                inactiveTab(tab, width: layout.inactiveWidth)
+                .zIndex(1)
             }
         }
-        .padding(.horizontal, 1)
-        .animation(TabManager.tabStripAnimation, value: tabs.tabs.map(\.id))
-    }
-
-    private var tabsBeforeActive: [BrowserTab] {
-        guard let index = tabs.tabs.firstIndex(where: { $0.id == tabs.activeTabID }) else {
-            return tabs.activeTab == nil ? tabs.tabs : []
-        }
-        return Array(tabs.tabs[..<index])
-    }
-
-    private var tabsAfterActive: [BrowserTab] {
-        guard let index = tabs.tabs.firstIndex(where: { $0.id == tabs.activeTabID }) else {
-            return []
-        }
-        return Array(tabs.tabs[(index + 1)...])
-    }
-
-    private func inactiveTab(_ tab: BrowserTab, width: CGFloat) -> some View {
-        tabControl(tab, placement: .top)
-            .frame(width: width, height: 32)
+        .animation(stripMotion, value: tabs.activeTabID)
+        .animation(stripMotion, value: tabs.tabs.map(\.id))
     }
 
     private var newTabButton: some View {
@@ -226,7 +225,7 @@ struct TabBar: View {
 
             ScrollViewReader { proxy in
                 ScrollView(.vertical, showsIndicators: false) {
-                    VStack(alignment: .leading, spacing: 2) {
+                    LazyVStack(alignment: .leading, spacing: 2) {
                         ForEach(tabs.tabs) { tab in
                             tabControl(tab, placement: .sidebar)
                                 .id(tab.id)
@@ -234,12 +233,17 @@ struct TabBar: View {
                     }
                     .padding(.horizontal, 6)
                     .padding(.bottom, 8)
-                    .animation(TabManager.tabStripAnimation, value: tabs.tabs.map(\.id))
+                    .animation(stripMotion, value: tabs.tabs.map(\.id))
+                    .animation(stripMotion, value: tabs.activeTabID)
                 }
                 .onChange(of: tabs.activeTabID) { _, id in
                     guard let id else { return }
-                    withAnimation(.easeOut(duration: 0.12)) {
+                    if reduceMotion {
                         proxy.scrollTo(id, anchor: .center)
+                    } else {
+                        withAnimation(TabManager.tabStripAnimation) {
+                            proxy.scrollTo(id, anchor: .center)
+                        }
                     }
                 }
             }
@@ -276,6 +280,7 @@ struct TabBar: View {
             hovered: hoveredTabID == tab.id,
             placement: placement,
             palette: palette,
+            selectionNamespace: tabSelection,
             onSelect: { tabs.selectTab(tab.id) },
             onClose: { tabs.closeTab(tab.id) },
             onCloseOthers: { tabs.closeOtherTabs(keeping: tab.id) },
@@ -387,6 +392,52 @@ private struct TabStripLayout {
     }
 }
 
+/// Places every tab chip in order, then the wider address-field slot over the active one.
+/// Positions match `TabStripLayout.contentWidth` so the row doesn't jump when it slides.
+private struct TabStripStack: Layout {
+    var activeIndex: Int?
+    var inactiveWidth: CGFloat
+    var activeWidth: CGFloat
+
+    private let spacing: CGFloat = 2
+    private let leading: CGFloat = 1
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        CGSize(width: contentWidth(subviewCount: subviews.count), height: 32)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let hasSlot = activeIndex != nil && !subviews.isEmpty
+        let chipCount = hasSlot ? subviews.count - 1 : subviews.count
+        for index in subviews.indices where !hasSlot || index < chipCount {
+            subviews[index].place(
+                at: CGPoint(x: bounds.minX + origin(of: index), y: bounds.minY),
+                proposal: ProposedViewSize(width: inactiveWidth, height: bounds.height)
+            )
+        }
+        if hasSlot, let activeIndex, activeIndex < chipCount {
+            subviews[chipCount].place(
+                at: CGPoint(x: bounds.minX + origin(of: activeIndex), y: bounds.minY),
+                proposal: ProposedViewSize(width: activeWidth, height: bounds.height)
+            )
+        }
+    }
+
+    private func contentWidth(subviewCount: Int) -> CGFloat {
+        let chips = activeIndex == nil ? subviewCount : max(0, subviewCount - 1)
+        let tabsWidth = CGFloat(chips) * inactiveWidth + CGFloat(chips) * spacing
+        let active = activeIndex == nil ? 0 : activeWidth
+        return leading * 2 + active + tabsWidth
+    }
+
+    private func origin(of index: Int) -> CGFloat {
+        let pitch = inactiveWidth + spacing
+        let expansion = activeWidth - inactiveWidth
+        let extra = (activeIndex != nil && index > activeIndex!) ? expansion : 0
+        return leading + CGFloat(index) * pitch + extra
+    }
+}
+
 // MARK: - Active tab is the address field
 
 private struct ActiveTabSlot: View {
@@ -440,11 +491,16 @@ private struct ActiveTabSlot: View {
     }
 
     private var tabHelp: String {
-        if tab.page == .history { return "History" }
-        if let host = tab.url?.host, !tab.title.isEmpty {
-            return "\(tab.title) — \(host)"
+        let base: String
+        if tab.page == .history {
+            base = "History"
+        } else if let host = tab.url?.host, !tab.title.isEmpty {
+            base = "\(tab.title) — \(host)"
+        } else {
+            base = tab.title.isEmpty ? "New Tab" : tab.title
         }
-        return tab.title.isEmpty ? "New Tab" : tab.title
+        guard tab.isSuspended else { return base }
+        return "\(base) — loads when opened"
     }
 
     @ViewBuilder
@@ -873,6 +929,7 @@ private struct ChromeTab: View {
     let hovered: Bool
     var placement: TabBarPlacement
     var palette: ChromePalette
+    var selectionNamespace: Namespace.ID
     let onSelect: () -> Void
     let onClose: () -> Void
     let onCloseOthers: () -> Void
@@ -881,6 +938,7 @@ private struct ChromeTab: View {
     let onCopyURL: () -> Void
     let onDuplicate: () -> Void
     @State private var hoveringClose = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var showsClose: Bool {
         selected || hovered
@@ -956,22 +1014,42 @@ private struct ChromeTab: View {
     }
 
     private var tabHelp: String {
-        if tab.page == .history { return "History" }
-        if let host = tab.url?.host, !tab.title.isEmpty {
-            return "\(tab.title) — \(host)"
+        let base: String
+        if tab.page == .history {
+            base = "History"
+        } else if let host = tab.url?.host, !tab.title.isEmpty {
+            base = "\(tab.title) — \(host)"
+        } else {
+            base = tab.title.isEmpty ? "New Tab" : tab.title
         }
-        return tab.title.isEmpty ? "New Tab" : tab.title
+        guard tab.isSuspended else { return base }
+        return "\(base) — loads when opened"
     }
 
     @ViewBuilder
     private var tabBackground: some View {
-        let shape = RoundedRectangle(cornerRadius: placement == .sidebar ? 7 : 7, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: 7, style: .continuous)
         if selected && placement == .sidebar {
-            shape.fill(palette.highlight)
+            shape
+                .fill(palette.highlight)
+                .modifier(SidebarSelectionMotion(namespace: selectionNamespace, slides: !reduceMotion))
         } else if hovered {
             shape.fill(palette.hover)
         } else {
             shape.fill(Color.clear)
+        }
+    }
+}
+
+private struct SidebarSelectionMotion: ViewModifier {
+    var namespace: Namespace.ID
+    var slides: Bool
+
+    func body(content: Content) -> some View {
+        if slides {
+            content.matchedGeometryEffect(id: "sidebar-tab-selection", in: namespace)
+        } else {
+            content
         }
     }
 }

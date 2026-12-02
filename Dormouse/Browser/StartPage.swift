@@ -182,6 +182,15 @@ enum StartPage {
     line-height: 1.1;
   }
 
+  .tagline {
+    margin: 6px 0 0;
+    color: var(--muted);
+    font-size: 13px;
+    letter-spacing: -0.011em;
+  }
+
+  body.private .tagline { display: none; }
+
   .meta {
     display: none;
     margin: 8px 0 0;
@@ -387,6 +396,7 @@ enum StartPage {
   <img class="mark dark" src="mark-dark.png" alt="" draggable="false">
   <img class="mark light" src="mark-light.png" alt="" draggable="false">
   <h1>Dormouse</h1>
+  <p class="tagline">Background tabs load when you open them.</p>
   <p class="meta">
     <span class="pill"><i></i>Private</span>
   </p>

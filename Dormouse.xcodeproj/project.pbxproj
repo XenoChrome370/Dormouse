@@ -29,7 +29,7 @@
 		E387278EAA50F0483BC65BE1 /* BrowserPreferences.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D3D6611D12865543628E6A1 /* BrowserPreferences.swift */; };
 		E8530C030ECBB6ED3D32FADA /* FocusedBrowser.swift in Sources */ = {isa = PBXBuildFile; fileRef = B5DDD57925E572D5F2D15987 /* FocusedBrowser.swift */; };
 		EA493B1E25A29DB5BF65DC04 /* DormouseApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9248DD7FDF27D7351BB9E92F /* DormouseApp.swift */; };
-		F75E98502E3B4A2026BFB4CD /* PrivacyDefaults.swift in Sources */ = {isa = PBXBuildFile; fileRef = CB2DEFB7086FA8EB464DA329 /* PrivacyDefaults.swift */; };
+		F75E98502E3B4A2026BFB4CD /* PageConfiguration.swift in Sources */ = {isa = PBXBuildFile; fileRef = CB2DEFB7086FA8EB464DA329 /* PageConfiguration.swift */; };
 		F93FC1A8EB1415D98983C66E /* StartPage in Resources */ = {isa = PBXBuildFile; fileRef = D4A12896AFFD43FFF1978A13 /* StartPage */; };
 		F99F75786F7BE25969873084 /* SplitViewContainer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5F62848E477E1ADAD0B470F9 /* SplitViewContainer.swift */; };
 		FF3FECDC4A7E6B01441A0A21 /* FaviconStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = ACE737EA8B4BA78DB03EAC3B /* FaviconStore.swift */; };
@@ -59,7 +59,7 @@
 		B38CD1E4CECF9AAC800E7A4E /* WebKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = WebKit.framework; path = System/Library/Frameworks/WebKit.framework; sourceTree = SDKROOT; };
 		B5DDD57925E572D5F2D15987 /* FocusedBrowser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FocusedBrowser.swift; sourceTree = "<group>"; };
 		C62D357F5853819AA8F59EA5 /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
-		CB2DEFB7086FA8EB464DA329 /* PrivacyDefaults.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PrivacyDefaults.swift; sourceTree = "<group>"; };
+		CB2DEFB7086FA8EB464DA329 /* PageConfiguration.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PageConfiguration.swift; sourceTree = "<group>"; };
 		CE109DFCEF455AD3B4DBFAAB /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		D4A12896AFFD43FFF1978A13 /* StartPage */ = {isa = PBXFileReference; lastKnownFileType = folder; name = StartPage; path = Dormouse/Resources/StartPage; sourceTree = SOURCE_ROOT; };
 		E666488E5D829D7B1FDB5AFE /* BrowserView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrowserView.swift; sourceTree = "<group>"; };
@@ -93,13 +93,13 @@
 			path = Chrome;
 			sourceTree = "<group>";
 		};
-		3C0E42F289CC779B3D7CCE05 /* Privacy */ = {
+		3C0E42F289CC779B3D7CCE05 /* Engine */ = {
 			isa = PBXGroup;
 			children = (
 				41D86641292619A72DF5A452 /* ContentRuleStore.swift */,
-				CB2DEFB7086FA8EB464DA329 /* PrivacyDefaults.swift */,
+				CB2DEFB7086FA8EB464DA329 /* PageConfiguration.swift */,
 			);
-			path = Privacy;
+			path = Engine;
 			sourceTree = "<group>";
 		};
 		545781A7FBE397A5DA7BF4E4 /* Resources */ = {
@@ -117,7 +117,7 @@
 				B51AB135A24E578220665C04 /* App */,
 				FC046EECB1077717068B800A /* Browser */,
 				0466A4C18FAC9F7E13AE6C0C /* Chrome */,
-				3C0E42F289CC779B3D7CCE05 /* Privacy */,
+				3C0E42F289CC779B3D7CCE05 /* Engine */,
 				545781A7FBE397A5DA7BF4E4 /* Resources */,
 				9907E7F564F32F33FE7327F1 /* AppIcon.icon */,
 				9E0BC5499686830644CA3FB1 /* Assets.xcassets */,
@@ -260,7 +260,7 @@
 				150E0EDE236557429EE909C4 /* KeyboardShortcuts.swift in Sources */,
 				C42E8DD5CD12B9CA60FD5917 /* LocationBar.swift in Sources */,
 				2E84C3295F57721F22B1E0A7 /* LocationResolver.swift in Sources */,
-				F75E98502E3B4A2026BFB4CD /* PrivacyDefaults.swift in Sources */,
+				F75E98502E3B4A2026BFB4CD /* PageConfiguration.swift in Sources */,
 				7D66AF01E0712687985A027C /* SessionHistory.swift in Sources */,
 				1E38F149C919E0BCA4A553FB /* SettingsView.swift in Sources */,
 				F99F75786F7BE25969873084 /* SplitViewContainer.swift in Sources */,

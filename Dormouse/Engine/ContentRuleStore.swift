@@ -2,8 +2,87 @@ import CryptoKit
 import Foundation
 import WebKit
 
+/// Reads the bundled blocklist off the main thread. A matching size and mtime
+/// means WebKit already compiled this file, so the JSON stays on disk.
+private enum RuleListFile {
+    struct Stamp: Codable, Sendable {
+        var byteCount: Int
+        var modifiedMillis: Int64
+        var identifier: String
+    }
+
+    enum Source: Sendable {
+        case cached(String)
+        case json(String, Stamp)
+        case missing
+    }
+
+    private static let defaultsKey = "dormouse.contentRuleStamp"
+
+    static func bundledSource() -> Source {
+        guard let url = bundledURL() else { return .missing }
+        if let saved = loadStamp(),
+           let meta = fileMeta(url),
+           meta.byteCount == saved.byteCount,
+           meta.modifiedMillis == saved.modifiedMillis
+        {
+            return .cached(saved.identifier)
+        }
+        guard let read = read(url) else { return .missing }
+        return .json(read.json, read.stamp)
+    }
+
+    static func readBundled() -> (json: String, stamp: Stamp)? {
+        guard let url = bundledURL() else { return nil }
+        return read(url)
+    }
+
+    static func saveStamp(_ stamp: Stamp) {
+        guard stamp.modifiedMillis >= 0, let data = try? JSONEncoder().encode(stamp) else { return }
+        UserDefaults.standard.set(data, forKey: defaultsKey)
+    }
+
+    static func identifier(for json: String) -> String {
+        let digest = SHA256.hash(data: Data(json.utf8))
+        let hex = digest.map { String(format: "%02x", $0) }.joined()
+        return "app.dormouse.blocking.\(hex)"
+    }
+
+    private static func bundledURL() -> URL? {
+        Bundle.main.url(forResource: "blocker", withExtension: "json", subdirectory: "Blocker")
+            ?? Bundle.main.url(forResource: "blocker", withExtension: "json")
+    }
+
+    private static func loadStamp() -> Stamp? {
+        guard let data = UserDefaults.standard.data(forKey: defaultsKey) else { return nil }
+        return try? JSONDecoder().decode(Stamp.self, from: data)
+    }
+
+    private static func fileMeta(_ url: URL) -> (byteCount: Int, modifiedMillis: Int64)? {
+        guard let values = try? url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey]),
+              let size = values.fileSize,
+              let date = values.contentModificationDate
+        else { return nil }
+        return (size, Int64((date.timeIntervalSince1970 * 1000).rounded()))
+    }
+
+    private static func read(_ url: URL) -> (json: String, stamp: Stamp)? {
+        guard let text = try? String(contentsOf: url, encoding: .utf8) else { return nil }
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.first == "[", trimmed.last == "]" else { return nil }
+        let meta = fileMeta(url)
+        let stamp = Stamp(
+            byteCount: meta?.byteCount ?? trimmed.utf8.count,
+            modifiedMillis: meta?.modifiedMillis ?? -1,
+            identifier: identifier(for: trimmed)
+        )
+        return (trimmed, stamp)
+    }
+}
+
 /// Installs a precompiled EasyList host list as a native `WKContentRuleList`.
-/// Blocking happens in WebKit's network stack. Pages do not run a blocker script.
+/// Blocking happens in WebKit's network stack, so pages fetch fewer ad resources
+/// and do not run a blocker script.
 @MainActor
 final class ContentRuleStore: ObservableObject {
     static let shared = ContentRuleStore()
@@ -22,9 +101,20 @@ final class ContentRuleStore: ObservableObject {
 
     /// Load the bundled list and install it once. Later launches reuse WebKit's compiled cache.
     func prepare() async {
+        if ruleList != nil {
+            isReady = true
+            return
+        }
+        if !BrowserPreferences.shared.blockAds {
+            isReady = true
+            return
+        }
         if let prepareTask {
             await prepareTask.value
-            return
+            if ruleList != nil || !BrowserPreferences.shared.blockAds {
+                if ruleList != nil { isReady = true }
+                return
+            }
         }
         let task = Task { @MainActor in
             await self.prepareUniquely()
@@ -38,6 +128,9 @@ final class ContentRuleStore: ObservableObject {
 
     func noteBlockingChanged() {
         revision += 1
+        guard BrowserPreferences.shared.blockAds, ruleList == nil else { return }
+        isReady = false
+        Task { await prepare() }
     }
 
     /// Attach the compiled list when blocking is on. No cosmetic user script.
@@ -49,32 +142,76 @@ final class ContentRuleStore: ObservableObject {
     // MARK: - Internals
 
     private func prepareUniquely() async {
-        let bundled = Self.loadBundledJSON()
-        if let bundled, await install(json: bundled, note: nil) {
+        guard BrowserPreferences.shared.blockAds else {
+            isReady = true
             return
         }
-        let note = bundled == nil
-            ? "Bundled blocklist missing; using the short ad-host list"
-            : "Full list rejected by WebKit; using the short ad-host list"
-        if await install(json: Self.embeddedFallbackJSON, note: note) {
+
+        let source = await Task.detached(priority: .userInitiated) {
+            RuleListFile.bundledSource()
+        }.value
+
+        guard BrowserPreferences.shared.blockAds else {
+            isReady = true
+            return
+        }
+
+        var hadBundled = false
+        switch source {
+        case .cached(let identifier):
+            hadBundled = true
+            if await installCached(identifier: identifier) {
+                return
+            }
+            let reread = await Task.detached(priority: .userInitiated) {
+                RuleListFile.readBundled()
+            }.value
+            if let reread, await install(json: reread.json, stamp: reread.stamp, note: nil) {
+                return
+            }
+        case .json(let json, let stamp):
+            hadBundled = true
+            if await install(json: json, stamp: stamp, note: nil) {
+                return
+            }
+        case .missing:
+            break
+        }
+
+        let note = hadBundled
+            ? "Full list rejected by WebKit; using the short ad-host list"
+            : "Bundled blocklist missing; using the short ad-host list"
+        if await install(json: Self.embeddedFallbackJSON, stamp: nil, note: note) {
             return
         }
         isReady = false
     }
 
-    private func install(json: String, note: String?) async -> Bool {
+    private func installCached(identifier: String) async -> Bool {
+        if identifier == installedIdentifier, ruleList != nil {
+            isReady = true
+            return true
+        }
+        guard let cached = await lookup(identifier) else { return false }
+        adopt(list: cached, identifier: identifier, note: nil)
+        return true
+    }
+
+    private func install(json: String, stamp: RuleListFile.Stamp?, note: String?) async -> Bool {
         let json = json.trimmingCharacters(in: .whitespacesAndNewlines)
-        let identifier = Self.identifier(for: json)
+        let identifier = stamp?.identifier ?? Self.identifier(for: json)
         if identifier == installedIdentifier, ruleList != nil {
             return true
         }
         if let cached = await lookup(identifier) {
             adopt(list: cached, identifier: identifier, note: note)
+            if let stamp { RuleListFile.saveStamp(stamp) }
             return true
         }
         do {
             let list = try await compile(json: json, identifier: identifier)
             adopt(list: list, identifier: identifier, note: note)
+            if let stamp { RuleListFile.saveStamp(stamp) }
             return true
         } catch {
             lastError = error.localizedDescription
@@ -123,21 +260,8 @@ final class ContentRuleStore: ObservableObject {
         }
     }
 
-    private static func loadBundledJSON() -> String? {
-        let url = Bundle.main.url(forResource: "blocker", withExtension: "json", subdirectory: "Blocker")
-            ?? Bundle.main.url(forResource: "blocker", withExtension: "json")
-        guard let url, let text = try? String(contentsOf: url, encoding: .utf8) else {
-            return nil
-        }
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard trimmed.first == "[", trimmed.last == "]" else { return nil }
-        return trimmed
-    }
-
-    private static func identifier(for json: String) -> String {
-        let digest = SHA256.hash(data: Data(json.utf8))
-        let hex = digest.map { String(format: "%02x", $0) }.joined()
-        return "app.dormouse.blocking.\(hex)"
+    private nonisolated static func identifier(for json: String) -> String {
+        RuleListFile.identifier(for: json)
     }
 
     /// Used only when the bundled list is missing or WebKit refuses it.

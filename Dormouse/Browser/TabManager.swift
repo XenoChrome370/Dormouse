@@ -18,6 +18,8 @@ struct BrowserTab: Identifiable, Hashable {
     var canGoBack: Bool
     var canGoForward: Bool
     var isPrivate: Bool
+    /// The page was released to save memory. Opening the tab brings it back.
+    var isSuspended: Bool
     var page: TabPage
 
     init(
@@ -28,6 +30,7 @@ struct BrowserTab: Identifiable, Hashable {
         canGoBack: Bool = false,
         canGoForward: Bool = false,
         isPrivate: Bool = false,
+        isSuspended: Bool = false,
         page: TabPage = .web
     ) {
         self.id = id
@@ -37,6 +40,7 @@ struct BrowserTab: Identifiable, Hashable {
         self.canGoBack = canGoBack
         self.canGoForward = canGoForward
         self.isPrivate = isPrivate
+        self.isSuspended = isSuspended
         self.page = page
     }
 }
@@ -45,6 +49,13 @@ struct BrowserTab: Identifiable, Hashable {
 final class TabManager: ObservableObject {
     /// Shared strip motion for open/close so keyboard and click paths match.
     static let tabStripAnimation: Animation = .snappy(duration: 0.22)
+    /// The tab you just left stays loaded this long so switching back is instant.
+    /// Every other background page is released on the next turn.
+    static let warmBackgroundInterval: TimeInterval = 8
+    /// Snapshots are smaller than a web process, but they add up. Keep two.
+    private static let suspendedStateCap = 2
+    private static let mediaPlayingScript =
+        "Array.prototype.some.call(document.querySelectorAll('video,audio'),function(m){return !m.paused&&!m.ended})"
     /// Find-bar clear token. U+FFFC can occur in a page and would be selected instead.
     private static let findClearQuery = "\u{E000}\u{E001}dormouse-find-clear\u{E002}"
 
@@ -75,8 +86,19 @@ final class TabManager: ObservableObject {
     private var prefsCancellable: AnyCancellable?
     private var titleObservations: [UUID: NSKeyValueObservation] = [:]
     private var urlObservations: [UUID: NSKeyValueObservation] = [:]
-    /// Reclaims idle new-tab WKWebViews (start pages only — no session state to lose).
+    /// Releases background WKWebViews. One recently used page stays warm.
     private var hibernationTimer: Timer?
+    /// When a tab last left the screen.
+    private var lastVisible: [UUID: Date] = [:]
+    /// Hidden tabs, oldest first. The last entry is the one just left.
+    private var leaveOrder: [UUID] = []
+    private var unloadScheduled = false
+    /// Back-forward list and scroll position for an unloaded tab. Capped.
+    private var suspendedStates: [UUID: Any] = [:]
+    private var suspendedOrder: [UUID] = []
+    /// Tabs currently being checked for playing media, so the timer doesn't ask twice.
+    private var suspendChecks: Set<UUID> = []
+    private var lazyLoadCancellable: AnyCancellable?
     /// Find calls are serialized so a clear can't be overwritten by an in-flight search.
     private var findQueue: [(WKWebView, String, Bool, (Bool) -> Void)] = []
     private var findInFlight = false
@@ -102,11 +124,19 @@ final class TabManager: ObservableObject {
             guard revision > 0 else { return }
             self?.applyRulesToExistingWebViews()
         }
-        hibernationTimer = Timer.scheduledTimer(withTimeInterval: 45, repeats: true) { [weak self] _ in
+        lazyLoadCancellable = BrowserPreferences.shared.$lazyLoadBackgroundTabs.sink { [weak self] enabled in
+            guard enabled == false else { return }
             Task { @MainActor in
-                self?.hibernateIdleStartPages()
+                self?.wakeUnloadedTabs()
             }
         }
+        let timer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                self?.unloadBackgroundWebViews()
+            }
+        }
+        timer.tolerance = 1
+        hibernationTimer = timer
         _ = newTab(privateBrowsing: false)
     }
 
@@ -131,6 +161,7 @@ final class TabManager: ObservableObject {
         focusOmnibox: Bool = true,
         showStartPage: Bool = true
     ) -> BrowserTab {
+        let previouslyVisible = visibleTabIDs()
         var tab = BrowserTab(isPrivate: privateBrowsing)
         let webView = makeWebView(for: tab)
         webViews[tab.id] = webView
@@ -157,11 +188,13 @@ final class TabManager: ObservableObject {
                 NotificationCenter.default.post(name: .dormouseFocusLocationBar, object: self)
             }
         }
+        noteVisibilityChange(from: previouslyVisible)
         return tab
     }
 
     func closeTab(_ id: UUID) {
         guard let index = tabs.firstIndex(where: { $0.id == id }) else { return }
+        let previouslyVisible = visibleTabIDs()
         let closing = tabs[index]
         // Remember URL so ⌘⇧T can restore — skip empty new-tab shells.
         if closing.page == .history || closing.url != nil || closing.title != "New Tab" {
@@ -204,6 +237,8 @@ final class TabManager: ObservableObject {
 
         if tabs.isEmpty {
             newTab()
+        } else {
+            noteVisibilityChange(from: previouslyVisible)
         }
     }
 
@@ -253,6 +288,7 @@ final class TabManager: ObservableObject {
         }
 
         activeWebView()?.window?.makeFirstResponder(nil)
+        let previouslyVisible = visibleTabIDs()
         let tab = BrowserTab(title: "History", page: .history)
         status.set("")
         withAnimation(Self.tabStripAnimation) {
@@ -266,6 +302,7 @@ final class TabManager: ObservableObject {
             }
             activeTabID = tab.id
         }
+        noteVisibilityChange(from: previouslyVisible)
         return tab
     }
 
@@ -361,6 +398,7 @@ final class TabManager: ObservableObject {
 
     func selectTab(_ id: UUID) {
         guard tabs.contains(where: { $0.id == id }) else { return }
+        let previouslyVisible = visibleTabIDs()
         if isSplitViewEnabled, id != splitLeftID, id != splitRightID {
             // Show the chosen tab in the focused pane. The other pane stays put.
             if activeTabID == splitRightID {
@@ -378,6 +416,7 @@ final class TabManager: ObservableObject {
             if let splitLeftID { _ = ensureWebView(for: splitLeftID) }
             if let splitRightID { _ = ensureWebView(for: splitRightID) }
         }
+        noteVisibilityChange(from: previouslyVisible)
     }
 
     /// Click inside a pane. Focus follows the pointer; the pages do not trade places.
@@ -471,6 +510,7 @@ final class TabManager: ObservableObject {
         requestURL: URL?,
         from opener: WKWebView
     ) -> WKWebView {
+        let previouslyVisible = visibleTabIDs()
         let privateBrowsing = tabs.first(where: { webViews[$0.id] === opener })?.isPrivate ?? false
         var tab = BrowserTab(isPrivate: privateBrowsing)
         if let requestURL,
@@ -491,6 +531,7 @@ final class TabManager: ObservableObject {
             }
             activeTabID = tab.id
         }
+        noteVisibilityChange(from: previouslyVisible)
         return webView
     }
 
@@ -527,10 +568,12 @@ final class TabManager: ObservableObject {
     // MARK: - Split view
 
     func toggleSplitView() {
+        let previouslyVisible = visibleTabIDs()
         if isSplitViewEnabled {
             isSplitViewEnabled = false
             splitLeftID = nil
             splitRightID = nil
+            noteVisibilityChange(from: previouslyVisible)
             return
         }
         guard let active = activeTabID else { return }
@@ -548,6 +591,7 @@ final class TabManager: ObservableObject {
         isSplitViewEnabled = true
         _ = ensureWebView(for: active)
         _ = ensureWebView(for: other)
+        noteVisibilityChange(from: previouslyVisible)
     }
 
     private func nextTabID(after id: UUID) -> UUID? {
@@ -588,7 +632,7 @@ final class TabManager: ObservableObject {
             configuration.userContentController = WKUserContentController()
             config = configuration
         } else {
-            config = PrivacyDefaults.makeConfiguration(privateBrowsing: tab.isPrivate)
+            config = PageConfiguration.makeConfiguration(privateBrowsing: tab.isPrivate)
         }
         loadStates[tab.id] = TabLoadState()
         let coordinator = WebViewNavigator(tabID: tab.id, tabManager: self)
@@ -723,50 +767,220 @@ final class TabManager: ObservableObject {
         )
     }
 
-    /// Drop WKWebViews that only show the static new-tab page and are not visible.
-    private func hibernateIdleStartPages() {
-        let pinned = Set([activeTabID, splitLeftID, splitRightID].compactMap { $0 })
+    private func visibleTabIDs() -> Set<UUID> {
+        if isSplitViewEnabled {
+            return Set([splitLeftID, splitRightID, activeTabID].compactMap { $0 })
+        }
+        return Set([activeTabID].compactMap { $0 })
+    }
+
+    /// Record tabs that just left the screen, then free their processes.
+    private func noteVisibilityChange(from previous: Set<UUID>) {
+        let visible = visibleTabIDs()
+        let now = Date()
+        for id in previous where !visible.contains(id) {
+            lastVisible[id] = now
+            leaveOrder.removeAll { $0 == id }
+            leaveOrder.append(id)
+        }
+        scheduleUnload()
+    }
+
+    private func scheduleUnload() {
+        guard BrowserPreferences.shared.lazyLoadBackgroundTabs else { return }
+        guard !unloadScheduled else { return }
+        unloadScheduled = true
+        Task { @MainActor in
+            self.unloadScheduled = false
+            self.unloadBackgroundWebViews()
+        }
+    }
+
+    /// One hidden page stays alive briefly so the switch back is free.
+    /// Every other background WKWebView is released now. A script error is not
+    /// "playing" — that used to pin every tab in memory.
+    private func unloadBackgroundWebViews() {
+        guard BrowserPreferences.shared.lazyLoadBackgroundTabs else { return }
+        let now = Date()
+        let visible = visibleTabIDs()
+        leaveOrder.removeAll { self.tab(for: $0) == nil }
+
+        var warmID: UUID?
+        for id in leaveOrder.reversed() {
+            guard !visible.contains(id), webViews[id] != nil, tab(for: id)?.url != nil else { continue }
+            let age = now.timeIntervalSince(lastVisible[id] ?? .distantPast)
+            if age < Self.warmBackgroundInterval {
+                warmID = id
+            }
+            break
+        }
+
         for tab in tabs {
-            guard !pinned.contains(tab.id) else { continue }
-            guard tab.url == nil else { continue }
-            guard webViews[tab.id] != nil else { continue }
-            destroyWebView(for: tab.id)
+            let id = tab.id
+            guard !visible.contains(id), tab.page == .web, webViews[id] != nil else { continue }
+            if id == warmID { continue }
+            // A blank new tab is a full web process for a local page.
+            if tab.url == nil || tab.isLoading {
+                suspendWebView(for: id, keepState: false)
+                continue
+            }
+            if capturesMedia(webViews[id]) { continue }
+            requestUnloadIfQuiet(id)
+        }
+    }
+
+    private func capturesMedia(_ webView: WKWebView?) -> Bool {
+        guard let webView else { return false }
+        return webView.cameraCaptureState == .active || webView.microphoneCaptureState == .active
+    }
+
+    private func requestUnloadIfQuiet(_ id: UUID) {
+        guard !suspendChecks.contains(id), let webView = webViews[id] else { return }
+        suspendChecks.insert(id)
+        webView.evaluateJavaScript(Self.mediaPlayingScript) { [weak self] result, _ in
+            let playing = (result as? Bool) == true
+            Task { @MainActor in
+                self?.finishUnloadCheck(id, playing: playing)
+            }
+        }
+        // A page that never answers the media script must not keep its process.
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 1_200_000_000)
+            self.finishUnloadCheck(id, playing: false)
+        }
+    }
+
+    private func finishUnloadCheck(_ id: UUID, playing: Bool) {
+        guard suspendChecks.remove(id) != nil else { return }
+        guard webViews[id] != nil else { return }
+        guard !visibleTabIDs().contains(id) else { return }
+        guard BrowserPreferences.shared.lazyLoadBackgroundTabs else { return }
+        if playing {
+            lastVisible[id] = Date()
+            return
+        }
+        let keepState = tab(for: id)?.url != nil && tab(for: id)?.isLoading != true
+        suspendWebView(for: id, keepState: keepState)
+    }
+
+    private func suspendWebView(for id: UUID, keepState: Bool) {
+        if let webView = webViews[id] {
+            let zoom = webView.pageZoom
+            let stored: CGFloat? = abs(zoom - 1) < 0.001 ? nil : zoom
+            if zoomFactors[id] != stored {
+                zoomFactors[id] = stored
+            }
+        }
+        if keepState, let webView = webViews[id], let state = webView.interactionState {
+            rememberSuspendedState(state, id: id)
+        } else {
+            suspendedStates.removeValue(forKey: id)
+            suspendedOrder.removeAll { $0 == id }
+        }
+        let kept = suspendedStates[id] != nil
+        releaseWebView(id, discardChromeCache: false)
+        guard var tab = tab(for: id) else { return }
+        var changed = false
+        if !tab.isSuspended {
+            tab.isSuspended = true
+            changed = true
+        }
+        if tab.isLoading {
+            tab.isLoading = false
+            changed = true
+        }
+        if !kept && (tab.canGoBack || tab.canGoForward) {
+            tab.canGoBack = false
+            tab.canGoForward = false
+            changed = true
+        }
+        if changed { updateTab(tab) }
+    }
+
+    private func rememberSuspendedState(_ state: Any, id: UUID) {
+        suspendedStates[id] = state
+        suspendedOrder.removeAll { $0 == id }
+        suspendedOrder.append(id)
+        while suspendedOrder.count > Self.suspendedStateCap {
+            let dropped = suspendedOrder.removeFirst()
+            guard dropped != id else { continue }
+            suspendedStates.removeValue(forKey: dropped)
+            guard var tab = tab(for: dropped), tab.isSuspended else { continue }
+            guard tab.canGoBack || tab.canGoForward else { continue }
+            tab.canGoBack = false
+            tab.canGoForward = false
+            updateTab(tab)
+        }
+    }
+
+    /// Preference flipped off: bring every tab's page back so it stays resident.
+    private func wakeUnloadedTabs() {
+        for tab in tabs where tab.page == .web {
+            _ = ensureWebView(for: tab.id)
         }
     }
 
     @discardableResult
     private func ensureWebView(for id: UUID) -> WKWebView? {
         if let existing = webViews[id] { return existing }
-        guard let tab = tab(for: id), tab.page == .web else { return nil }
+        guard var tab = tab(for: id), tab.page == .web else { return nil }
         let webView = makeWebView(for: tab)
         webViews[id] = webView
-        if let url = tab.url {
-            webView.load(URLRequest(url: url))
-        } else {
+        if tab.url == nil {
+            suspendedStates.removeValue(forKey: id)
+            suspendedOrder.removeAll { $0 == id }
             loadStartPage(webView, isPrivate: tab.isPrivate)
+        } else if let state = suspendedStates.removeValue(forKey: id) {
+            suspendedOrder.removeAll { $0 == id }
+            webView.interactionState = state
+        } else if let url = tab.url {
+            webView.load(URLRequest(url: url))
         }
+        if let zoom = zoomFactors[id] {
+            webView.pageZoom = zoom
+        }
+        if tab.isSuspended {
+            tab.isSuspended = false
+            updateTab(tab)
+        }
+        lastVisible[id] = Date()
         return webView
     }
 
     private func destroyWebView(for id: UUID) {
+        releaseWebView(id, discardChromeCache: true)
+        suspendedStates.removeValue(forKey: id)
+        suspendedOrder.removeAll { $0 == id }
+        suspendChecks.remove(id)
+        lastVisible.removeValue(forKey: id)
+        leaveOrder.removeAll { $0 == id }
+    }
+
+    private func releaseWebView(_ id: UUID, discardChromeCache: Bool) {
         if let webView = webViews[id] {
+            webView.navigationDelegate = nil
+            webView.uiDelegate = nil
             if let navigator = objc_getAssociatedObject(webView, &WebViewNavigator.associateKey) as? WebViewNavigator {
                 navigator.prepareForClose()
             }
             webView.stopLoading()
             webView.configuration.userContentController.removeAllUserScripts()
             webView.configuration.userContentController.removeAllContentRuleLists()
+            webView.removeFromSuperview()
+            findQueue.removeAll { $0.0 === webView }
         }
         webViews.removeValue(forKey: id)
         loadStates.removeValue(forKey: id)
-        zoomFactors.removeValue(forKey: id)
         shortcutSignatures.removeValue(forKey: id)
-        FaviconStore.shared.remove(tabID: id)
         appliedRuleRevision.removeValue(forKey: id)
         titleObservations[id]?.invalidate()
         titleObservations.removeValue(forKey: id)
         urlObservations[id]?.invalidate()
         urlObservations.removeValue(forKey: id)
+        if discardChromeCache {
+            zoomFactors.removeValue(forKey: id)
+            FaviconStore.shared.remove(tabID: id)
+        }
     }
 
     func showLoadError(_ error: Error, in webView: WKWebView, tabID: UUID) {
@@ -846,6 +1060,7 @@ final class TabManager: ObservableObject {
 
     func updateTab(_ tab: BrowserTab) {
         guard let index = tabs.firstIndex(where: { $0.id == tab.id }) else { return }
+        guard tabs[index] != tab else { return }
         tabs[index] = tab
     }
 }

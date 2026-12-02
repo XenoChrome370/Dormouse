@@ -1,6 +1,5 @@
 import AppKit
 import SwiftUI
-import WebKit
 
 /// Canonical Chrome-style keyboard bindings for the shell.
 enum KeyboardShortcuts {
@@ -109,6 +108,7 @@ struct BrowserCommands: Commands {
 
         // Strip File → Close / Save. ⌘W is handled in BrowserKeyMonitor so WKWebView
         // focus and SwiftUI’s buggy saveItem replacement can’t close the window.
+        // History has no web view; the monitor still closes that tab.
         CommandGroup(replacing: .saveItem) {
             Button("Close Tab") {
                 FocusedBrowser.tabs?.closeActiveTab()
@@ -239,13 +239,17 @@ enum BrowserKeyMonitor {
                 .subtracting([.capsLock, .numericPad, .function])
             let key = event.charactersIgnoringModifiers?.lowercased()
 
-            // ⌘W → close tab in browser windows (never the window).
+            // ⌘W closes the active tab in every browser window, including History
+            // (no WKWebView). Settings and any other window close themselves.
             if flags == .command, key == "w" {
-                if keyWindowHostsBrowserContent(), let tabs = FocusedBrowser.tabs {
+                guard let window = NSApp.keyWindow, !window.isSheet else { return event }
+                if let tabs = FocusedBrowser.tabs(in: window) {
                     tabs.closeActiveTab()
                     return nil
                 }
-                return event
+                guard window.styleMask.contains(.closable) else { return event }
+                window.performClose(nil)
+                return nil
             }
 
             // ⌘⇧W → close window (Chrome-style).
@@ -257,7 +261,7 @@ enum BrowserKeyMonitor {
             // ⌘⇧T → reopen. The menu item's enabled state is not observable, so a
             // disabled command never receives the key after a tab is closed.
             if flags == [.command, .shift], key == "t" {
-                if keyWindowHostsBrowserContent(), let tabs = FocusedBrowser.tabs {
+                if let tabs = tabsInKeyWindow() {
                     _ = tabs.reopenClosedTab()
                     return nil
                 }
@@ -266,7 +270,7 @@ enum BrowserKeyMonitor {
 
             // Zoom. ⌘+ is Shift+= on a US keyboard, and the menu shortcut does not
             // fire while a page is first responder.
-            if keyWindowHostsBrowserContent(), let tabs = FocusedBrowser.tabs {
+            if let tabs = tabsInKeyWindow() {
                 if flags == .command, key == "0" {
                     tabs.resetZoom()
                     return nil
@@ -286,8 +290,7 @@ enum BrowserKeyMonitor {
             // Ctrl+Tab / Ctrl+Shift+Tab — Chrome quick switch (exact modifiers only).
             if (flags == .control || flags == [.control, .shift]),
                event.charactersIgnoringModifiers == "\t",
-               keyWindowHostsBrowserContent(),
-               let tabs = FocusedBrowser.tabs
+               let tabs = tabsInKeyWindow()
             {
                 if flags.contains(.shift) {
                     tabs.selectPreviousTab()
@@ -301,23 +304,11 @@ enum BrowserKeyMonitor {
         }
     }
 
-    /// Settings / panels keep normal ⌘W; only windows hosting page content are tabs.
-    private static func keyWindowHostsBrowserContent() -> Bool {
-        guard let window = NSApp.keyWindow else { return false }
-        // Sheets / panels attached to the browser shouldn't steal ⌘W from Close.
-        if window.isSheet { return false }
-        guard let root = window.contentView else { return false }
-        return containsBrowserHost(root)
-    }
-
-    private static func containsBrowserHost(_ view: NSView) -> Bool {
-        // WebViewHost wraps WKWebView in WKContainerView; detect either.
-        if view is WKWebView { return true }
-        if String(describing: type(of: view)).contains("WKContainerView") { return true }
-        for child in view.subviews where containsBrowserHost(child) {
-            return true
-        }
-        return false
+    /// Browser window under the keys, including when History is the visible page.
+    /// Sheets keep their own keyboard handling.
+    private static func tabsInKeyWindow() -> TabManager? {
+        guard let window = NSApp.keyWindow, !window.isSheet else { return nil }
+        return FocusedBrowser.tabs(in: window)
     }
 }
 

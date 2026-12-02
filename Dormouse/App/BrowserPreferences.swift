@@ -10,28 +10,28 @@ struct PinnedShortcut: Codable, Equatable, Identifiable {
 }
 
 enum SearchEngine: String, CaseIterable, Identifiable {
-    case duckduckgo
     case google
     case bing
+    case duckduckgo
     case startpage
 
     var id: String { rawValue }
 
     var title: String {
         switch self {
-        case .duckduckgo: return "DuckDuckGo"
         case .google: return "Google"
         case .bing: return "Bing"
+        case .duckduckgo: return "DuckDuckGo"
         case .startpage: return "Startpage"
         }
     }
 
     var subtitle: String {
         switch self {
-        case .duckduckgo: return "Private by default"
-        case .google: return "Chrome-style results"
+        case .google: return "Web search"
         case .bing: return "Microsoft Search"
-        case .startpage: return "Google results, privacy proxy"
+        case .duckduckgo: return "Instant answers"
+        case .startpage: return "Google results"
         }
     }
 
@@ -53,7 +53,7 @@ final class BrowserPreferences: ObservableObject {
     private enum Keys {
         static let searchEngine = "dormouse.searchEngine"
         static let useVerticalTabs = "dormouse.useVerticalTabs"
-        static let blockThirdPartyCookies = "dormouse.blockThirdPartyCookies"
+        static let lazyLoadBackgroundTabs = "dormouse.lazyLoadBackgroundTabs"
         static let blockAds = "dormouse.blockAds"
         static let pinnedShortcuts = "dormouse.pinnedShortcuts"
     }
@@ -66,14 +66,15 @@ final class BrowserPreferences: ObservableObject {
         didSet { UserDefaults.standard.set(useVerticalTabs, forKey: Keys.useVerticalTabs) }
     }
 
-    @Published var blockThirdPartyCookies: Bool {
+    /// Release WKWebViews for tabs that stay in the background. Default on.
+    @Published var lazyLoadBackgroundTabs: Bool {
         didSet {
-            UserDefaults.standard.set(blockThirdPartyCookies, forKey: Keys.blockThirdPartyCookies)
-            PrivacyDefaults.applyCookiePolicy(blockThirdPartyCookies)
+            guard lazyLoadBackgroundTabs != oldValue else { return }
+            UserDefaults.standard.set(lazyLoadBackgroundTabs, forKey: Keys.lazyLoadBackgroundTabs)
         }
     }
 
-    /// Native `WKContentRuleList` ad blocking. Default on.
+    /// Native `WKContentRuleList` ad blocking. Default on. Fewer ad requests, no page script.
     @Published var blockAds: Bool {
         didSet {
             guard blockAds != oldValue else { return }
@@ -98,10 +99,11 @@ final class BrowserPreferences: ObservableObject {
             defaults.set(SearchEngine.google.rawValue, forKey: Keys.searchEngine)
         }
         useVerticalTabs = defaults.bool(forKey: Keys.useVerticalTabs)
-        if defaults.object(forKey: Keys.blockThirdPartyCookies) == nil {
-            blockThirdPartyCookies = true
+        if defaults.object(forKey: Keys.lazyLoadBackgroundTabs) == nil {
+            lazyLoadBackgroundTabs = true
+            defaults.set(true, forKey: Keys.lazyLoadBackgroundTabs)
         } else {
-            blockThirdPartyCookies = defaults.bool(forKey: Keys.blockThirdPartyCookies)
+            lazyLoadBackgroundTabs = defaults.bool(forKey: Keys.lazyLoadBackgroundTabs)
         }
         if defaults.object(forKey: Keys.blockAds) == nil {
             blockAds = true
@@ -124,7 +126,7 @@ final class BrowserPreferences: ObservableObject {
         } else {
             pinnedShortcuts = []
         }
-        PrivacyDefaults.applyCookiePolicy(blockThirdPartyCookies)
+        PageConfiguration.clearLegacyStoragePolicy()
     }
 
     func isPinned(_ url: URL) -> Bool {

@@ -1,4 +1,5 @@
 import AppKit
+import ObjectiveC
 import SwiftUI
 
 /// Points shell commands / key monitors at the key window's `TabManager`.
@@ -15,6 +16,32 @@ enum FocusedBrowser {
             tabs = nil
         }
     }
+
+    /// Tab strip for a browser window. History has no `WKWebView`, so key
+    /// routing must not depend on a page view being installed.
+    static func tabs(in window: NSWindow) -> TabManager? {
+        (objc_getAssociatedObject(window, &BrowserWindowMark.key) as? BrowserWindowMark)?.tabs
+    }
+
+    fileprivate static func claim(_ window: NSWindow, tabs: TabManager?, owner: NSView) {
+        let mark = (objc_getAssociatedObject(window, &BrowserWindowMark.key) as? BrowserWindowMark) ?? BrowserWindowMark()
+        mark.tabs = tabs
+        mark.owner = owner
+        objc_setAssociatedObject(window, &BrowserWindowMark.key, mark, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+    }
+
+    fileprivate static func resign(_ window: NSWindow, owner: NSView) {
+        guard let mark = objc_getAssociatedObject(window, &BrowserWindowMark.key) as? BrowserWindowMark else { return }
+        guard mark.owner === owner else { return }
+        objc_setAssociatedObject(window, &BrowserWindowMark.key, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+    }
+}
+
+private final class BrowserWindowMark: NSObject {
+    weak var tabs: TabManager?
+    weak var owner: NSView?
+
+    static var key: UInt8 = 0
 }
 
 /// Binds a window-local `TabManager` when its hosting window becomes key.
@@ -29,15 +56,18 @@ struct WindowFocusBinder: NSViewRepresentable {
 
     func updateNSView(_ nsView: FocusProbeView, context: Context) {
         nsView.tabs = tabs
+        nsView.syncWindowMark()
     }
 
     final class FocusProbeView: NSView {
         weak var tabs: TabManager?
         private var becomeKeyObserver: NSObjectProtocol?
+        private weak var markedWindow: NSWindow?
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
             tearDownObservers()
+            syncWindowMark()
             guard let window else { return }
 
             if window.isKeyWindow, let tabs {
@@ -60,7 +90,24 @@ struct WindowFocusBinder: NSViewRepresentable {
         }
 
         deinit {
+            // deinit is nonisolated, so this cannot hop through FocusedBrowser.
+            if let markedWindow,
+               let mark = objc_getAssociatedObject(markedWindow, &BrowserWindowMark.key) as? BrowserWindowMark,
+               mark.owner === self
+            {
+                objc_setAssociatedObject(markedWindow, &BrowserWindowMark.key, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+            }
             tearDownObservers()
+        }
+
+        func syncWindowMark() {
+            if let markedWindow, markedWindow !== window {
+                FocusedBrowser.resign(markedWindow, owner: self)
+                self.markedWindow = nil
+            }
+            guard let window else { return }
+            FocusedBrowser.claim(window, tabs: tabs, owner: self)
+            markedWindow = window
         }
 
         private func tearDownObservers() {

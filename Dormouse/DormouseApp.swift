@@ -25,6 +25,8 @@ struct DormouseApp: App {
             SettingsView()
                 .environmentObject(appState)
         }
+        .defaultSize(width: 800, height: 580)
+        .windowResizability(.contentMinSize)
         // Settings reintroduces File → Close (⌘W) unless stripped per-scene.
         .commands {
             CommandGroup(replacing: .saveItem) {}
