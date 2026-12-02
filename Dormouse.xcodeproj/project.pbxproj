@@ -8,13 +8,11 @@
 
 /* Begin PBXBuildFile section */
 		06B211DCDBEC40FE0242E210 /* HistoryPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7488F8F2D5B7AA86662B283A /* HistoryPanel.swift */; };
-		0A5ECCC1595CE324FC0E8622 /* ExtensionPopupView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A22BCCD0061F03C315FD0DBA /* ExtensionPopupView.swift */; };
 		0B32CB2B0FCB0436B797EB93 /* AppState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 423323EBEFD56459A6293F61 /* AppState.swift */; };
-		0CF24C0A1F12640483042CB3 /* Extensions in Resources */ = {isa = PBXBuildFile; fileRef = 729E213F657D8BE632CD5B2C /* Extensions */; };
 		150E0EDE236557429EE909C4 /* KeyboardShortcuts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 32D820D714439C9ED17821B6 /* KeyboardShortcuts.swift */; };
 		1E38F149C919E0BCA4A553FB /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C62D357F5853819AA8F59EA5 /* SettingsView.swift */; };
-		21231C71330A0A8BCDA0C2C1 /* ExtensionRuntime.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD836D0296B1739E6779C933 /* ExtensionRuntime.swift */; };
 		2E84C3295F57721F22B1E0A7 /* LocationResolver.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5BF2CC13C1C916FC07DA40DA /* LocationResolver.swift */; };
+		33B793F5830FFDBE5D8FD5B3 /* Blocker in Resources */ = {isa = PBXBuildFile; fileRef = 41A3B1BFDEC6F21D0510465C /* Blocker */; };
 		33E1CE4F38DA2B94D46F389A /* WebViewHost.swift in Sources */ = {isa = PBXBuildFile; fileRef = 660868011BE9DAEE057F3759 /* WebViewHost.swift */; };
 		3898031A3D708079E632294A /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 9E0BC5499686830644CA3FB1 /* Assets.xcassets */; };
 		394BD87DFA0F7BE90F680574 /* ContentRuleStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 41D86641292619A72DF5A452 /* ContentRuleStore.swift */; };
@@ -22,72 +20,51 @@
 		3ED66CE1FB87F455523D147B /* FindBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = ADA2200D1F3FC869DC553DFF /* FindBar.swift */; };
 		57E10379A16630A96AD0A552 /* AppIcon.icon in Resources */ = {isa = PBXBuildFile; fileRef = 9907E7F564F32F33FE7327F1 /* AppIcon.icon */; };
 		69E92E2962B0313B5C5254A5 /* TabManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = F68F9408921329F3DE1EDE07 /* TabManager.swift */; };
-		6DFB3108AE77AEC58959C24E /* ExtensionStorage.swift in Sources */ = {isa = PBXBuildFile; fileRef = CFB3206A67AACAFE4C5A010F /* ExtensionStorage.swift */; };
 		7D66AF01E0712687985A027C /* SessionHistory.swift in Sources */ = {isa = PBXBuildFile; fileRef = 14EEFDFA62337A6B2FB3E961 /* SessionHistory.swift */; };
 		A01AB33F2199C9C890BF03BA /* StartPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = E74ACFBD90CDA1F70A7C16D6 /* StartPage.swift */; };
-		A0CDDA1DA33318454D473B8F /* Filters in Resources */ = {isa = PBXBuildFile; fileRef = F9A3F0E91D638B7CDED8204E /* Filters */; };
-		A4C4119CE1422C8997A9C8E5 /* LazyExtensionManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 809B16D3D8216432FD9460D7 /* LazyExtensionManager.swift */; };
 		A8307BC5B5D380A7891439EF /* Combine.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 1D2346513CE0D59FA667F4A1 /* Combine.framework */; };
 		BAF59E93B80157EE9EC5D71A /* BrowserView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E666488E5D829D7B1FDB5AFE /* BrowserView.swift */; };
 		C42E8DD5CD12B9CA60FD5917 /* LocationBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = 58E4C9C97BEB3C623B312A91 /* LocationBar.swift */; };
-		D15AE99B6BCC153647EC0D1F /* ChromeAPIPolyfill.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE29326DE07914A014DC2CFC /* ChromeAPIPolyfill.swift */; };
 		D9DF047E683FB06206DE25AB /* TabBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = 64A83345311FEA01F7B952F0 /* TabBar.swift */; };
-		DDD7058C600373794D1148FB /* ExtensionIconView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CCABADF00BEE61AB98EDBA05 /* ExtensionIconView.swift */; };
-		E04A111BA491DD1B7F111DBE /* ExtensionInstaller.swift in Sources */ = {isa = PBXBuildFile; fileRef = C13886DC16DB3A04FE2B8845 /* ExtensionInstaller.swift */; };
 		E387278EAA50F0483BC65BE1 /* BrowserPreferences.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D3D6611D12865543628E6A1 /* BrowserPreferences.swift */; };
 		E8530C030ECBB6ED3D32FADA /* FocusedBrowser.swift in Sources */ = {isa = PBXBuildFile; fileRef = B5DDD57925E572D5F2D15987 /* FocusedBrowser.swift */; };
-		E921D5E636E87924F38AA268 /* ExtensionBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 52C17CAD9D251470B4FB5E82 /* ExtensionBridge.swift */; };
 		EA493B1E25A29DB5BF65DC04 /* DormouseApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9248DD7FDF27D7351BB9E92F /* DormouseApp.swift */; };
 		F75E98502E3B4A2026BFB4CD /* PrivacyDefaults.swift in Sources */ = {isa = PBXBuildFile; fileRef = CB2DEFB7086FA8EB464DA329 /* PrivacyDefaults.swift */; };
-		F7CC41113850FF29C90EC040 /* RustBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 03BEFE183E0D46B63A7647FA /* RustBridge.swift */; };
 		F93FC1A8EB1415D98983C66E /* StartPage in Resources */ = {isa = PBXBuildFile; fileRef = D4A12896AFFD43FFF1978A13 /* StartPage */; };
 		F99F75786F7BE25969873084 /* SplitViewContainer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5F62848E477E1ADAD0B470F9 /* SplitViewContainer.swift */; };
-		FA362F11E24B4EAB566E3A61 /* ExtensionManifest.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0D6ABD585D9B688A9BD29E04 /* ExtensionManifest.swift */; };
 		FF3FECDC4A7E6B01441A0A21 /* FaviconStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = ACE737EA8B4BA78DB03EAC3B /* FaviconStore.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
-		03BEFE183E0D46B63A7647FA /* RustBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RustBridge.swift; sourceTree = "<group>"; };
-		0D6ABD585D9B688A9BD29E04 /* ExtensionManifest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExtensionManifest.swift; sourceTree = "<group>"; };
 		14EEFDFA62337A6B2FB3E961 /* SessionHistory.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionHistory.swift; sourceTree = "<group>"; };
 		1D2346513CE0D59FA667F4A1 /* Combine.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Combine.framework; path = System/Library/Frameworks/Combine.framework; sourceTree = SDKROOT; };
 		32D820D714439C9ED17821B6 /* KeyboardShortcuts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyboardShortcuts.swift; sourceTree = "<group>"; };
+		41A3B1BFDEC6F21D0510465C /* Blocker */ = {isa = PBXFileReference; lastKnownFileType = folder; name = Blocker; path = Dormouse/Resources/Blocker; sourceTree = SOURCE_ROOT; };
 		41D86641292619A72DF5A452 /* ContentRuleStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentRuleStore.swift; sourceTree = "<group>"; };
 		423323EBEFD56459A6293F61 /* AppState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppState.swift; sourceTree = "<group>"; };
 		4D3D6611D12865543628E6A1 /* BrowserPreferences.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrowserPreferences.swift; sourceTree = "<group>"; };
-		52C17CAD9D251470B4FB5E82 /* ExtensionBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExtensionBridge.swift; sourceTree = "<group>"; };
 		58E4C9C97BEB3C623B312A91 /* LocationBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocationBar.swift; sourceTree = "<group>"; };
 		59A4CF787F2428ABF8B4FBA2 /* Dormouse.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Dormouse.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		5BF2CC13C1C916FC07DA40DA /* LocationResolver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocationResolver.swift; sourceTree = "<group>"; };
 		5F62848E477E1ADAD0B470F9 /* SplitViewContainer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SplitViewContainer.swift; sourceTree = "<group>"; };
 		64A83345311FEA01F7B952F0 /* TabBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TabBar.swift; sourceTree = "<group>"; };
 		660868011BE9DAEE057F3759 /* WebViewHost.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebViewHost.swift; sourceTree = "<group>"; };
-		729E213F657D8BE632CD5B2C /* Extensions */ = {isa = PBXFileReference; lastKnownFileType = folder; name = Extensions; path = Dormouse/Resources/Extensions; sourceTree = SOURCE_ROOT; };
 		7488F8F2D5B7AA86662B283A /* HistoryPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HistoryPanel.swift; sourceTree = "<group>"; };
-		809B16D3D8216432FD9460D7 /* LazyExtensionManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LazyExtensionManager.swift; sourceTree = "<group>"; };
 		87B6D514038EEE09148F18D4 /* Dormouse.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Dormouse.entitlements; sourceTree = "<group>"; };
 		9248DD7FDF27D7351BB9E92F /* DormouseApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DormouseApp.swift; sourceTree = "<group>"; };
 		9907E7F564F32F33FE7327F1 /* AppIcon.icon */ = {isa = PBXFileReference; lastKnownFileType = folder.iconcomposer.icon; path = AppIcon.icon; sourceTree = "<group>"; };
 		9E0BC5499686830644CA3FB1 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
-		A22BCCD0061F03C315FD0DBA /* ExtensionPopupView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExtensionPopupView.swift; sourceTree = "<group>"; };
-		AA730FE7FE6955046A6F6C9A /* DormouseCore-Bridging-Header.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "DormouseCore-Bridging-Header.h"; sourceTree = "<group>"; };
 		ACE737EA8B4BA78DB03EAC3B /* FaviconStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FaviconStore.swift; sourceTree = "<group>"; };
 		ADA2200D1F3FC869DC553DFF /* FindBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FindBar.swift; sourceTree = "<group>"; };
 		B38CD1E4CECF9AAC800E7A4E /* WebKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = WebKit.framework; path = System/Library/Frameworks/WebKit.framework; sourceTree = SDKROOT; };
 		B5DDD57925E572D5F2D15987 /* FocusedBrowser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FocusedBrowser.swift; sourceTree = "<group>"; };
-		BD836D0296B1739E6779C933 /* ExtensionRuntime.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExtensionRuntime.swift; sourceTree = "<group>"; };
-		C13886DC16DB3A04FE2B8845 /* ExtensionInstaller.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExtensionInstaller.swift; sourceTree = "<group>"; };
 		C62D357F5853819AA8F59EA5 /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
 		CB2DEFB7086FA8EB464DA329 /* PrivacyDefaults.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PrivacyDefaults.swift; sourceTree = "<group>"; };
-		CCABADF00BEE61AB98EDBA05 /* ExtensionIconView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExtensionIconView.swift; sourceTree = "<group>"; };
 		CE109DFCEF455AD3B4DBFAAB /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
-		CFB3206A67AACAFE4C5A010F /* ExtensionStorage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExtensionStorage.swift; sourceTree = "<group>"; };
 		D4A12896AFFD43FFF1978A13 /* StartPage */ = {isa = PBXFileReference; lastKnownFileType = folder; name = StartPage; path = Dormouse/Resources/StartPage; sourceTree = SOURCE_ROOT; };
 		E666488E5D829D7B1FDB5AFE /* BrowserView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrowserView.swift; sourceTree = "<group>"; };
 		E74ACFBD90CDA1F70A7C16D6 /* StartPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StartPage.swift; sourceTree = "<group>"; };
-		EE29326DE07914A014DC2CFC /* ChromeAPIPolyfill.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChromeAPIPolyfill.swift; sourceTree = "<group>"; };
 		F68F9408921329F3DE1EDE07 /* TabManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TabManager.swift; sourceTree = "<group>"; };
-		F9A3F0E91D638B7CDED8204E /* Filters */ = {isa = PBXFileReference; lastKnownFileType = folder; name = Filters; path = Dormouse/Resources/Filters; sourceTree = SOURCE_ROOT; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -128,8 +105,7 @@
 		545781A7FBE397A5DA7BF4E4 /* Resources */ = {
 			isa = PBXGroup;
 			children = (
-				729E213F657D8BE632CD5B2C /* Extensions */,
-				F9A3F0E91D638B7CDED8204E /* Filters */,
+				41A3B1BFDEC6F21D0510465C /* Blocker */,
 				D4A12896AFFD43FFF1978A13 /* StartPage */,
 			);
 			path = Resources;
@@ -139,10 +115,8 @@
 			isa = PBXGroup;
 			children = (
 				B51AB135A24E578220665C04 /* App */,
-				8139EEA8834CC8F5B1F0EEA6 /* Bridging */,
 				FC046EECB1077717068B800A /* Browser */,
 				0466A4C18FAC9F7E13AE6C0C /* Chrome */,
-				ED99B2524A5884E6FED9AB3F /* Extensions */,
 				3C0E42F289CC779B3D7CCE05 /* Privacy */,
 				545781A7FBE397A5DA7BF4E4 /* Resources */,
 				9907E7F564F32F33FE7327F1 /* AppIcon.icon */,
@@ -152,15 +126,6 @@
 				CE109DFCEF455AD3B4DBFAAB /* Info.plist */,
 			);
 			path = Dormouse;
-			sourceTree = "<group>";
-		};
-		8139EEA8834CC8F5B1F0EEA6 /* Bridging */ = {
-			isa = PBXGroup;
-			children = (
-				AA730FE7FE6955046A6F6C9A /* DormouseCore-Bridging-Header.h */,
-				03BEFE183E0D46B63A7647FA /* RustBridge.swift */,
-			);
-			path = Bridging;
 			sourceTree = "<group>";
 		};
 		B515A0AF59FF8A891BC5DBCF /* Products */ = {
@@ -201,22 +166,6 @@
 			name = Frameworks;
 			sourceTree = "<group>";
 		};
-		ED99B2524A5884E6FED9AB3F /* Extensions */ = {
-			isa = PBXGroup;
-			children = (
-				EE29326DE07914A014DC2CFC /* ChromeAPIPolyfill.swift */,
-				52C17CAD9D251470B4FB5E82 /* ExtensionBridge.swift */,
-				CCABADF00BEE61AB98EDBA05 /* ExtensionIconView.swift */,
-				C13886DC16DB3A04FE2B8845 /* ExtensionInstaller.swift */,
-				0D6ABD585D9B688A9BD29E04 /* ExtensionManifest.swift */,
-				A22BCCD0061F03C315FD0DBA /* ExtensionPopupView.swift */,
-				BD836D0296B1739E6779C933 /* ExtensionRuntime.swift */,
-				CFB3206A67AACAFE4C5A010F /* ExtensionStorage.swift */,
-				809B16D3D8216432FD9460D7 /* LazyExtensionManager.swift */,
-			);
-			path = Extensions;
-			sourceTree = "<group>";
-		};
 		FC046EECB1077717068B800A /* Browser */ = {
 			isa = PBXGroup;
 			children = (
@@ -237,7 +186,6 @@
 			isa = PBXNativeTarget;
 			buildConfigurationList = 4B8D4832355A5840A2EAAF29 /* Build configuration list for PBXNativeTarget "Dormouse" */;
 			buildPhases = (
-				1FC1D9F8012F24533C140FF0 /* Build Rust dormouse_core */,
 				7890487697C6465BB0865C90 /* Sources */,
 				9276D38A42D25D4DFAF7E087 /* Resources */,
 				A671BEBCA0DB6D3A5E1648D6 /* Frameworks */,
@@ -290,37 +238,12 @@
 			files = (
 				57E10379A16630A96AD0A552 /* AppIcon.icon in Resources */,
 				3898031A3D708079E632294A /* Assets.xcassets in Resources */,
-				0CF24C0A1F12640483042CB3 /* Extensions in Resources */,
-				A0CDDA1DA33318454D473B8F /* Filters in Resources */,
+				33B793F5830FFDBE5D8FD5B3 /* Blocker in Resources */,
 				F93FC1A8EB1415D98983C66E /* StartPage in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXResourcesBuildPhase section */
-
-/* Begin PBXShellScriptBuildPhase section */
-		1FC1D9F8012F24533C140FF0 /* Build Rust dormouse_core */ = {
-			isa = PBXShellScriptBuildPhase;
-			alwaysOutOfDate = 1;
-			buildActionMask = 2147483647;
-			files = (
-			);
-			inputFileListPaths = (
-			);
-			inputPaths = (
-			);
-			name = "Build Rust dormouse_core";
-			outputFileListPaths = (
-			);
-			outputPaths = (
-				"$(SRCROOT)/Dormouse/Bridging/Generated/libdormouse_core.a",
-				"$(SRCROOT)/Dormouse/Bridging/Generated/dormouse_core.h",
-			);
-			runOnlyForDeploymentPostprocessing = 0;
-			shellPath = /bin/sh;
-			shellScript = "set -euo pipefail\nexport PATH=\"/Users/williamyao/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:/Users/williamyao/.local/bin:/Users/williamyao/.codeium/windsurf/bin:/Users/williamyao/.local/bin:/Users/williamyao/.openclaw/bin:/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/System/Cryptexes/App/usr/bin:/usr/bin:/bin:/usr/sbin:/sbin:/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/local/bin:/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/bin:/var/run/com.apple.security.cryptexd/codex.system/bootstrap/usr/appleinternal/bin:/pkg/env/global/bin:/Library/Apple/usr/bin:/opt/homebrew/bin:/Applications/Cursor.app/Contents/Resources/app/node_modules/@cursor/ripgrep-darwin-arm64/bin:/Users/williamyao/.local/bin:/Users/williamyao/.codeium/windsurf/bin:/Users/williamyao/.openclaw/bin:/opt/homebrew/sbin:/Users/williamyao/.cargo/bin:/Users/williamyao/.docker/bin:/Users/williamyao/.lmstudio/bin:/Users/williamyao/.docker/bin:/Users/williamyao/.lmstudio/bin\"\nif [[ -f \"/Users/williamyao/.cargo/env\" ]]; then\n  # shellcheck source=/dev/null\n  source \"/Users/williamyao/.cargo/env\"\nfi\n# Pass Xcode CONFIGURATION through; script maps Debug→debug, else release.\n\"${SRCROOT}/scripts/build-rust.sh\"\n";
-		};
-/* End PBXShellScriptBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
 		7890487697C6465BB0865C90 /* Sources */ = {
@@ -330,26 +253,16 @@
 				0B32CB2B0FCB0436B797EB93 /* AppState.swift in Sources */,
 				E387278EAA50F0483BC65BE1 /* BrowserPreferences.swift in Sources */,
 				BAF59E93B80157EE9EC5D71A /* BrowserView.swift in Sources */,
-				D15AE99B6BCC153647EC0D1F /* ChromeAPIPolyfill.swift in Sources */,
 				394BD87DFA0F7BE90F680574 /* ContentRuleStore.swift in Sources */,
 				EA493B1E25A29DB5BF65DC04 /* DormouseApp.swift in Sources */,
-				E921D5E636E87924F38AA268 /* ExtensionBridge.swift in Sources */,
-				DDD7058C600373794D1148FB /* ExtensionIconView.swift in Sources */,
-				E04A111BA491DD1B7F111DBE /* ExtensionInstaller.swift in Sources */,
-				FA362F11E24B4EAB566E3A61 /* ExtensionManifest.swift in Sources */,
-				0A5ECCC1595CE324FC0E8622 /* ExtensionPopupView.swift in Sources */,
-				21231C71330A0A8BCDA0C2C1 /* ExtensionRuntime.swift in Sources */,
-				6DFB3108AE77AEC58959C24E /* ExtensionStorage.swift in Sources */,
 				FF3FECDC4A7E6B01441A0A21 /* FaviconStore.swift in Sources */,
 				3ED66CE1FB87F455523D147B /* FindBar.swift in Sources */,
 				E8530C030ECBB6ED3D32FADA /* FocusedBrowser.swift in Sources */,
 				06B211DCDBEC40FE0242E210 /* HistoryPanel.swift in Sources */,
 				150E0EDE236557429EE909C4 /* KeyboardShortcuts.swift in Sources */,
-				A4C4119CE1422C8997A9C8E5 /* LazyExtensionManager.swift in Sources */,
 				C42E8DD5CD12B9CA60FD5917 /* LocationBar.swift in Sources */,
 				2E84C3295F57721F22B1E0A7 /* LocationResolver.swift in Sources */,
 				F75E98502E3B4A2026BFB4CD /* PrivacyDefaults.swift in Sources */,
-				F7CC41113850FF29C90EC040 /* RustBridge.swift in Sources */,
 				7D66AF01E0712687985A027C /* SessionHistory.swift in Sources */,
 				1E38F149C919E0BCA4A553FB /* SettingsView.swift in Sources */,
 				F99F75786F7BE25969873084 /* SplitViewContainer.swift in Sources */,
@@ -371,27 +284,13 @@
 				COMBINE_HIDPI_IMAGES = YES;
 				ENABLE_PREVIEWS = YES;
 				GENERATED_INFO_PLIST_FILE = NO;
-				HEADER_SEARCH_PATHS = (
-					"$(SRCROOT)/Dormouse/Bridging/Generated",
-				);
 				INFOPLIST_FILE = Dormouse/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				LIBRARY_SEARCH_PATHS = (
-					"$(SRCROOT)/Dormouse/Bridging/Generated",
-				);
-				OTHER_LDFLAGS = (
-					"-ldormouse_core",
-					"-framework",
-					SystemConfiguration,
-					"-framework",
-					Security,
-				);
 				PRODUCT_BUNDLE_IDENTIFIER = app.dormouse.browser;
 				SDKROOT = macosx;
-				SWIFT_OBJC_BRIDGING_HEADER = "Dormouse/Bridging/DormouseCore-Bridging-Header.h";
 			};
 			name = Debug;
 		};
@@ -403,27 +302,13 @@
 				COMBINE_HIDPI_IMAGES = YES;
 				ENABLE_PREVIEWS = YES;
 				GENERATED_INFO_PLIST_FILE = NO;
-				HEADER_SEARCH_PATHS = (
-					"$(SRCROOT)/Dormouse/Bridging/Generated",
-				);
 				INFOPLIST_FILE = Dormouse/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				LIBRARY_SEARCH_PATHS = (
-					"$(SRCROOT)/Dormouse/Bridging/Generated",
-				);
-				OTHER_LDFLAGS = (
-					"-ldormouse_core",
-					"-framework",
-					SystemConfiguration,
-					"-framework",
-					Security,
-				);
 				PRODUCT_BUNDLE_IDENTIFIER = app.dormouse.browser;
 				SDKROOT = macosx;
-				SWIFT_OBJC_BRIDGING_HEADER = "Dormouse/Bridging/DormouseCore-Bridging-Header.h";
 			};
 			name = Release;
 		};
@@ -483,7 +368,7 @@
 				SDKROOT = macosx;
 				STRIP_INSTALLED_PRODUCT = YES;
 				SWIFT_COMPILATION_MODE = wholemodule;
-				SWIFT_OPTIMIZATION_LEVEL = "-Osize";
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
 				SWIFT_VERSION = 5.10;
 			};
 			name = Release;

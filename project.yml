@@ -20,7 +20,7 @@ settings:
     DEAD_CODE_STRIPPING: YES
   configs:
     Release:
-      SWIFT_OPTIMIZATION_LEVEL: -Osize
+      SWIFT_OPTIMIZATION_LEVEL: "-O"
       STRIP_INSTALLED_PRODUCT: YES
       COPY_PHASE_STRIP: YES
 
@@ -31,14 +31,9 @@ targets:
     sources:
       - path: Dormouse
         excludes:
-          - "Bridging/Generated/**"
-          - "Resources/Filters/**"
-          - "Resources/Extensions/**"
+          - "Resources/Blocker/**"
           - "Resources/StartPage/**"
-      - path: Dormouse/Resources/Filters
-        type: folder
-        buildPhase: resources
-      - path: Dormouse/Resources/Extensions
+      - path: Dormouse/Resources/Blocker
         type: folder
         buildPhase: resources
       - path: Dormouse/Resources/StartPage
@@ -52,35 +47,9 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: app.dormouse.browser
         INFOPLIST_FILE: Dormouse/Info.plist
         GENERATED_INFO_PLIST_FILE: NO
-        SWIFT_OBJC_BRIDGING_HEADER: Dormouse/Bridging/DormouseCore-Bridging-Header.h
-        HEADER_SEARCH_PATHS:
-          - "$(SRCROOT)/Dormouse/Bridging/Generated"
-        LIBRARY_SEARCH_PATHS:
-          - "$(SRCROOT)/Dormouse/Bridging/Generated"
-        OTHER_LDFLAGS:
-          - "-ldormouse_core"
-          - "-framework"
-          - "SystemConfiguration"
-          - "-framework"
-          - "Security"
         ENABLE_PREVIEWS: YES
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         CODE_SIGN_ENTITLEMENTS: Dormouse/Dormouse.entitlements
         LD_RUNPATH_SEARCH_PATHS:
           - "$(inherited)"
           - "@executable_path/../Frameworks"
-    preBuildScripts:
-      - name: Build Rust dormouse_core
-        script: |
-          set -euo pipefail
-          export PATH="${HOME}/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:${PATH}"
-          if [[ -f "${HOME}/.cargo/env" ]]; then
-            # shellcheck source=/dev/null
-            source "${HOME}/.cargo/env"
-          fi
-          # Pass Xcode CONFIGURATION through; script maps Debug→debug, else release.
-          "${SRCROOT}/scripts/build-rust.sh"
-        basedOnDependencyAnalysis: false
-        outputFiles:
-          - $(SRCROOT)/Dormouse/Bridging/Generated/libdormouse_core.a
-          - $(SRCROOT)/Dormouse/Bridging/Generated/dormouse_core.h

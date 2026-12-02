@@ -54,8 +54,7 @@ final class BrowserPreferences: ObservableObject {
         static let searchEngine = "dormouse.searchEngine"
         static let useVerticalTabs = "dormouse.useVerticalTabs"
         static let blockThirdPartyCookies = "dormouse.blockThirdPartyCookies"
-        static let hostActivation = "dormouse.hostActivation"
-        static let disabledExtensions = "dormouse.disabledExtensions"
+        static let blockAds = "dormouse.blockAds"
         static let pinnedShortcuts = "dormouse.pinnedShortcuts"
     }
 
@@ -74,22 +73,18 @@ final class BrowserPreferences: ObservableObject {
         }
     }
 
-    @Published var hostActivationGloballyEnabled: Bool {
-        didSet { UserDefaults.standard.set(hostActivationGloballyEnabled, forKey: Keys.hostActivation) }
+    /// Native `WKContentRuleList` ad blocking. Default on.
+    @Published var blockAds: Bool {
+        didSet {
+            guard blockAds != oldValue else { return }
+            UserDefaults.standard.set(blockAds, forKey: Keys.blockAds)
+            ContentRuleStore.shared.noteBlockingChanged()
+        }
     }
 
     /// Explicit new-tab pins. A preference, not a visit log. At most eight.
     @Published var pinnedShortcuts: [PinnedShortcut] {
         didSet { persistPins() }
-    }
-
-    var disabledExtensionIDs: Set<String> {
-        get {
-            Set(UserDefaults.standard.stringArray(forKey: Keys.disabledExtensions) ?? [])
-        }
-        set {
-            UserDefaults.standard.set(Array(newValue).sorted(), forKey: Keys.disabledExtensions)
-        }
     }
 
     private init() {
@@ -99,7 +94,8 @@ final class BrowserPreferences: ObservableObject {
         {
             searchEngine = engine
         } else {
-            searchEngine = .duckduckgo
+            searchEngine = .google
+            defaults.set(SearchEngine.google.rawValue, forKey: Keys.searchEngine)
         }
         useVerticalTabs = defaults.bool(forKey: Keys.useVerticalTabs)
         if defaults.object(forKey: Keys.blockThirdPartyCookies) == nil {
@@ -107,7 +103,11 @@ final class BrowserPreferences: ObservableObject {
         } else {
             blockThirdPartyCookies = defaults.bool(forKey: Keys.blockThirdPartyCookies)
         }
-        hostActivationGloballyEnabled = defaults.bool(forKey: Keys.hostActivation)
+        if defaults.object(forKey: Keys.blockAds) == nil {
+            blockAds = true
+        } else {
+            blockAds = defaults.bool(forKey: Keys.blockAds)
+        }
         if let data = defaults.data(forKey: Keys.pinnedShortcuts),
            let decoded = try? JSONDecoder().decode([PinnedShortcut].self, from: data)
         {

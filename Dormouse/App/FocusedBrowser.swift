@@ -5,7 +5,6 @@ import SwiftUI
 @MainActor
 enum FocusedBrowser {
     private(set) static weak var tabs: TabManager?
-    private(set) static weak var extensions: LazyExtensionManager?
 
     static func activate(_ manager: TabManager) {
         tabs = manager
@@ -15,10 +14,6 @@ enum FocusedBrowser {
         if tabs === manager {
             tabs = nil
         }
-    }
-
-    static func bindExtensions(_ manager: LazyExtensionManager) {
-        extensions = manager
     }
 }
 

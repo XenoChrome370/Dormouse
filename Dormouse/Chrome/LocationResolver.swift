@@ -1,11 +1,11 @@
 import Foundation
 
-/// Unified location-bar resolver: bangs → URL → search.
+/// Unified location-bar resolver: URL, then search.
 enum LocationResolver {
     static var searchTemplate: String {
         let raw = UserDefaults.standard.string(forKey: "dormouse.searchEngine")
-            ?? SearchEngine.duckduckgo.rawValue
-        return (SearchEngine(rawValue: raw) ?? .duckduckgo).template
+            ?? SearchEngine.google.rawValue
+        return (SearchEngine(rawValue: raw) ?? .google).template
     }
 
     enum Destination: Equatable {
@@ -17,14 +17,6 @@ enum LocationResolver {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty || isInternalNewTab(trimmed) {
             return .startPage
-        }
-
-        // Bangs are the only queries that need the Rust bridge.
-        if trimmed.hasPrefix("!"),
-           let bangURL = RustBridge.resolveBang(trimmed),
-           let url = URL(string: bangURL)
-        {
-            return .url(url)
         }
 
         if looksLikeURL(trimmed) {
@@ -206,7 +198,7 @@ enum LocationResolver {
         }
     }
 
-    /// Match bang encoding: encode `&`, `+`, `=`, `?`, spaces, etc.
+    /// Encode `&`, `+`, `=`, `?`, spaces, and the rest of the query.
     private static func percentEncodeQuery(_ value: String) -> String {
         var allowed = CharacterSet.alphanumerics
         allowed.insert(charactersIn: "-_.~")

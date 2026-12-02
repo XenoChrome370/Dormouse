@@ -5,31 +5,23 @@ import SwiftUI
 @MainActor
 final class AppState: ObservableObject {
     let contentRules: ContentRuleStore
-    let extensions: LazyExtensionManager
     let preferences: BrowserPreferences
 
     private var didBootstrap = false
 
     init() {
-        let rules = ContentRuleStore.shared
-        let ext = LazyExtensionManager()
-        let prefs = BrowserPreferences.shared
-        self.contentRules = rules
-        self.extensions = ext
-        self.preferences = prefs
+        self.contentRules = ContentRuleStore.shared
+        self.preferences = BrowserPreferences.shared
     }
 
     /// One tab strip + WKWebView set per window — never share across `WindowGroup` scenes.
     func makeTabManager() -> TabManager {
-        TabManager(contentRules: contentRules, extensions: extensions)
+        TabManager(contentRules: contentRules)
     }
 
     func bootstrap() async {
         guard !didBootstrap else { return }
         didBootstrap = true
-        // Metadata-only extension registration — no workers spawned.
-        FocusedBrowser.bindExtensions(extensions)
-        extensions.registerBundledExtensions()
         await contentRules.prepare()
     }
 }

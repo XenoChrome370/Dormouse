@@ -52,12 +52,6 @@ enum KeyboardShortcuts {
                 ("⌘,", "Settings"),
             ]
         ),
-        (
-            "Extensions",
-            [
-                ("⌘⇧E", "Sample extension popup"),
-            ]
-        ),
     ]
 }
 
@@ -303,21 +297,11 @@ enum BrowserKeyMonitor {
                 return nil
             }
 
-            // Extension commands (e.g. ⌘⇧E from manifest `commands`).
-            if keyWindowHostsBrowserContent(),
-               let key,
-               let extensions = FocusedBrowser.extensions,
-               extensions.handleKeyEvent(flags: flags, key: key)
-            {
-                return nil
-            }
-
             return event
         }
     }
 
     /// Settings / panels keep normal ⌘W; only windows hosting page content are tabs.
-    /// Extension popup sheets also embed WKWebView — don't treat those as the tab strip.
     private static func keyWindowHostsBrowserContent() -> Bool {
         guard let window = NSApp.keyWindow else { return false }
         // Sheets / panels attached to the browser shouldn't steal ⌘W from Close.

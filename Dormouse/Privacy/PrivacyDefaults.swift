@@ -1,14 +1,13 @@
 import Foundation
 import WebKit
 
-/// Privacy & anti-fingerprinting defaults applied to every browsing context.
+/// WebKit defaults for every browsing context.
+///
+/// The user agent is left unset so sites receive the system WebKit string, the
+/// same path Safari uses. Third-party cookie blocking is the one extra policy.
 enum PrivacyDefaults {
-    /// Safari-like UA without a product token that itself becomes a fingerprint.
-    static let sanitizedUserAgent =
-        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15"
-
     /// One ephemeral store shared by all private tabs in the process so cookies
-    /// work across private tabs the way users expect, without touching the default store.
+    /// work across private tabs, without touching the default store.
     private static let sharedPrivateStore = WKWebsiteDataStore.nonPersistent()
 
     static func makeConfiguration(privateBrowsing: Bool) -> WKWebViewConfiguration {
@@ -30,7 +29,6 @@ enum PrivacyDefaults {
         config.preferences.isElementFullscreenEnabled = true
         // Popups still require createWebViewWith; this only allows JS-initiated ones after a gesture.
         config.preferences.javaScriptCanOpenWindowsAutomatically = true
-        config.mediaTypesRequiringUserActionForPlayback = []
 
         if #available(macOS 14.0, *) {
             config.upgradeKnownHostsToHTTPS = true

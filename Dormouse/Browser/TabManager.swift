@@ -71,7 +71,6 @@ final class TabManager: ObservableObject {
     private var appliedRuleRevision: [UUID: Int] = [:]
     private var closedTabStack: [ClosedTab] = []
     private let contentRules: ContentRuleStore
-    private let extensions: LazyExtensionManager
     private var rulesCancellable: AnyCancellable?
     private var prefsCancellable: AnyCancellable?
     private var titleObservations: [UUID: NSKeyValueObservation] = [:]
@@ -85,8 +84,6 @@ final class TabManager: ObservableObject {
     /// evaluate JavaScript again. Includes the pin bit, not just the URL.
     private var shortcutSignatures: [UUID: String] = [:]
 
-    var cosmeticUserScript: WKUserScript? { contentRules.cosmeticScript }
-
     private struct ClosedTab {
         let url: URL?
         let title: String
@@ -94,9 +91,8 @@ final class TabManager: ObservableObject {
         let page: TabPage
     }
 
-    init(contentRules: ContentRuleStore, extensions: LazyExtensionManager) {
+    init(contentRules: ContentRuleStore) {
         self.contentRules = contentRules
-        self.extensions = extensions
         self.useVerticalTabs = BrowserPreferences.shared.useVerticalTabs
         prefsCancellable = BrowserPreferences.shared.$useVerticalTabs.sink { [weak self] value in
             guard let self, self.useVerticalTabs != value else { return }
@@ -579,13 +575,8 @@ final class TabManager: ObservableObject {
         let controller = webView.configuration.userContentController
         if appliedRuleRevision[id] != nil {
             controller.removeAllContentRuleLists()
-            controller.removeAllUserScripts()
-            if let navigator = objc_getAssociatedObject(webView, &WebViewNavigator.associateKey) as? WebViewNavigator {
-                navigator.resetContentScriptTracking()
-            }
         }
         contentRules.apply(to: controller)
-        controller.addUserScript(PageBridge.statusScript)
         appliedRuleRevision[id] = revision
     }
 
@@ -600,20 +591,16 @@ final class TabManager: ObservableObject {
             config = PrivacyDefaults.makeConfiguration(privateBrowsing: tab.isPrivate)
         }
         loadStates[tab.id] = TabLoadState()
-        extensions.installSchemeHandler(on: config)
+        let coordinator = WebViewNavigator(tabID: tab.id, tabManager: self)
+        config.userContentController.addUserScript(PageBridge.statusScript)
+        config.userContentController.add(coordinator, name: "dormouse")
+        config.userContentController.add(coordinator, name: PageBridge.statusHandler)
 
         let webView = WKWebView(frame: .zero, configuration: config)
-        webView.customUserAgent = PrivacyDefaults.sanitizedUserAgent
         webView.allowsBackForwardNavigationGestures = true
         webView.allowsMagnification = true
         // Matches the new-tab field so the first paint isn't a white flash.
         webView.underPageBackgroundColor = .windowBackgroundColor
-
-        let coordinator = WebViewNavigator(tabID: tab.id, tabManager: self, extensions: extensions)
-        config.userContentController.add(coordinator, name: "dormouse")
-        config.userContentController.add(coordinator, name: PageBridge.statusHandler)
-        // Extension bridges are installed in each extension's content world when
-        // a content script is injected. The page world must not be able to call them.
         webView.navigationDelegate = coordinator
         webView.uiDelegate = coordinator
         coordinator.attachProgressObserver(to: webView)
@@ -627,62 +614,6 @@ final class TabManager: ObservableObject {
         )
         applyRules(to: webView, id: tab.id)
         return webView
-    }
-
-    // MARK: - Extension host helpers
-
-    func extensionTabSnapshots() -> [[String: Any]] {
-        tabs.map { tab in
-            [
-                "id": tab.id.uuidString,
-                "url": tab.url?.absoluteString as Any,
-                "title": tab.title,
-                "active": tab.id == activeTabID,
-                "windowId": 1,
-                "index": tabs.firstIndex(where: { $0.id == tab.id }) ?? 0,
-                "incognito": tab.isPrivate
-            ]
-        }
-    }
-
-    /// Deliver `chrome.runtime.onMessage` into matching page content-script worlds.
-    @discardableResult
-    func deliverExtensionMessage(
-        extensionID: String,
-        messageJSON: String,
-        senderJSON: String,
-        excluding excluded: WKWebView? = nil,
-        onlyTabID: UUID? = nil
-    ) async -> Bool {
-        let script = """
-        (function(){
-          try {
-            if (typeof globalThis.__dormouseDeliverMessage === 'function'
-                && globalThis.__dormouseChromeReady === \(LazyExtensionManager.jsonString(extensionID))) {
-              return !!globalThis.__dormouseDeliverMessage(\(messageJSON), \(senderJSON));
-            }
-          } catch (e) { console.error(e); }
-          return false;
-        })();
-        """
-        var delivered = false
-        let targets: [(UUID, WKWebView)]
-        if let onlyTabID, let webView = webViews[onlyTabID] {
-            targets = [(onlyTabID, webView)]
-        } else {
-            targets = webViews.map { ($0.key, $0.value) }
-        }
-        for (_, webView) in targets {
-            if let excluded, webView === excluded { continue }
-            do {
-                let world = LazyExtensionManager.contentWorld(for: extensionID)
-                let result = try await webView.evaluateJavaScript(script, in: nil, contentWorld: world)
-                if (result as? Bool) == true { delivered = true }
-            } catch {
-                continue
-            }
-        }
-        return delivered
     }
 
     private func attachPageObservers(to webView: WKWebView, tabID: UUID) {
@@ -1014,18 +945,14 @@ final class WebViewNavigator: NSObject, WKNavigationDelegate, WKUIDelegate {
 
     let tabID: UUID
     weak var tabManager: TabManager?
-    weak var extensions: LazyExtensionManager?
     private weak var trackedWebView: WKWebView?
     private var progressObservation: NSKeyValueObservation?
     private var lastPublishedProgress: Double = 0
-    /// "-" means this web view has no extension content scripts installed.
-    private var appliedScriptKey: String?
     private var pendingNavigationURL: URL?
 
-    init(tabID: UUID, tabManager: TabManager, extensions: LazyExtensionManager) {
+    init(tabID: UUID, tabManager: TabManager) {
         self.tabID = tabID
         self.tabManager = tabManager
-        self.extensions = extensions
     }
 
     func attachProgressObserver(to webView: WKWebView) {
@@ -1044,15 +971,10 @@ final class WebViewNavigator: NSObject, WKNavigationDelegate, WKUIDelegate {
         let controller = trackedWebView?.configuration.userContentController
         controller?.removeScriptMessageHandler(forName: "dormouse")
         controller?.removeScriptMessageHandler(forName: PageBridge.statusHandler)
-        controller?.removeScriptMessageHandler(forName: ChromeAPIPolyfill.messageHandlerName)
         trackedWebView = nil
     }
 
-    func resetContentScriptTracking() {
-        appliedScriptKey = nil
-    }
-
-    /// Start-page search field. Same resolver as the omnibox, including bangs.
+    /// Start-page search field. Same resolver as the omnibox.
     func openFromStartPage(_ raw: String, in webView: WKWebView) {
         guard case .url(let destination) = LocationResolver.resolve(raw) else { return }
         pendingNavigationURL = destination
@@ -1076,50 +998,6 @@ final class WebViewNavigator: NSObject, WKNavigationDelegate, WKUIDelegate {
         tabManager?.setLoad(progress: clamped, for: tabID)
     }
 
-    private func installContentScripts(on webView: WKWebView, url: URL) {
-        guard let extensions else { return }
-        if !extensions.hasHostActivatedExtensions {
-            if let appliedScriptKey, appliedScriptKey != "-" {
-                restoreBaseScripts(on: webView)
-            }
-            appliedScriptKey = "-"
-            return
-        }
-
-        let packs = extensions.contentScriptsForNavigation(url: url)
-        let extras = packs.flatMap(\.1)
-        let host = url.host ?? ""
-        let identity = extras.map(\.source).joined(separator: "\u{1e}")
-        let key = extras.isEmpty ? "-" : "\(host)#\(identity.hashValue)"
-        if key == appliedScriptKey { return }
-        let hadExtras = appliedScriptKey.map { $0 != "-" } ?? false
-        appliedScriptKey = key
-        if extras.isEmpty && !hadExtras { return }
-
-        let controller = webView.configuration.userContentController
-        controller.removeAllUserScripts()
-        addBaseScripts(to: controller)
-        for (meta, scripts) in packs {
-            extensions.installContentWorldBridge(on: controller, extensionID: meta.id)
-            for script in scripts {
-                controller.addUserScript(script)
-            }
-        }
-    }
-
-    private func restoreBaseScripts(on webView: WKWebView) {
-        let controller = webView.configuration.userContentController
-        controller.removeAllUserScripts()
-        addBaseScripts(to: controller)
-    }
-
-    private func addBaseScripts(to controller: WKUserContentController) {
-        if let script = tabManager?.cosmeticUserScript {
-            controller.addUserScript(script)
-        }
-        controller.addUserScript(PageBridge.statusScript)
-    }
-
     func webView(
         _ webView: WKWebView,
         decidePolicyFor navigationAction: WKNavigationAction,
@@ -1135,7 +1013,6 @@ final class WebViewNavigator: NSObject, WKNavigationDelegate, WKUIDelegate {
         }
         let isMainFrame = navigationAction.targetFrame?.isMainFrame ?? true
         if isMainFrame, let url = navigationAction.request.url {
-            installContentScripts(on: webView, url: url)
             if let publicURL = Self.publicURL(from: url) {
                 pendingNavigationURL = publicURL
                 mutate { tab in

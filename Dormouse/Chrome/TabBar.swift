@@ -8,13 +8,8 @@ enum TabBarPlacement {
     case sidebar
 }
 
-struct ExtensionSheetItem: Identifiable {
-    let id: String
-}
-
 struct TabBar: View {
     @ObservedObject var tabs: TabManager
-    @ObservedObject var extensions: LazyExtensionManager
     @ObservedObject var omnibox: OmniboxPresenter
     var placement: TabBarPlacement
     var palette: ChromePalette
@@ -23,7 +18,6 @@ struct TabBar: View {
     var leadingInset: CGFloat = 8
     /// Distance from the top of the window to the traffic-light center.
     var buttonCenter: CGFloat = 16
-    var onOpenExtension: (String) -> Void
 
     @State private var hoveredTabID: UUID?
     @State private var draggingTabID: UUID?
@@ -68,9 +62,7 @@ struct TabBar: View {
 
             ToolbarTrailingActions(
                 tabs: tabs,
-                extensions: extensions,
-                palette: palette,
-                onOpenExtension: onOpenExtension
+                palette: palette
             )
             .padding(.trailing, 6)
         }
@@ -257,7 +249,7 @@ struct TabBar: View {
                     ProgressView()
                         .controlSize(.small)
                         .tint(palette.secondaryLabel)
-                    Text("Compiling filters")
+                    Text("Installing blocklist")
                         .font(.system(size: 11))
                         .foregroundStyle(palette.secondaryLabel)
                         .lineLimit(1)
@@ -490,18 +482,10 @@ private struct ActiveTabSlot: View {
 
 struct ToolbarTrailingActions: View {
     @ObservedObject var tabs: TabManager
-    @ObservedObject var extensions: LazyExtensionManager
     var palette: ChromePalette
-    var onOpenExtension: (String) -> Void
 
     var body: some View {
         HStack(spacing: 1) {
-            ForEach(extensions.toolbarExtensions) { ext in
-                ExtensionToolbarButton(ext: ext, iconSize: 15, hoverFill: palette.hover) {
-                    onOpenExtension(ext.id)
-                }
-            }
-
             ChromeIconButton(
                 systemName: "rectangle.split.2x1",
                 help: "Toggle Split View (⌘⇧S)",
@@ -764,30 +748,6 @@ struct ChromeMonogram: View {
         }
         let character = source.first(where: { $0.isLetter || $0.isNumber }) ?? "?"
         return String(character).uppercased()
-    }
-}
-
-private struct ExtensionToolbarButton: View {
-    let ext: ExtensionMetadata
-    var iconSize: CGFloat = 16
-    var hoverFill: Color = ChromeTheme.buttonHover
-    let action: () -> Void
-    @State private var hovering = false
-
-    var body: some View {
-        Button(action: action) {
-            ExtensionIconView(iconPath: ext.iconPath, size: iconSize, badgeText: ext.badgeText)
-                .frame(width: 28, height: 28)
-                .background(
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .fill(hovering ? hoverFill : Color.clear)
-                )
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .onHover { hovering = $0 }
-        .help(ext.title)
-        .animation(.easeOut(duration: 0.08), value: hovering)
     }
 }
 

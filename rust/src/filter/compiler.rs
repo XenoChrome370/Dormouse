@@ -208,6 +208,92 @@ impl ContentRuleCompiler {
         json.push(']');
         (json, build_generic_css(&generic), stats)
     }
+
+    /// Host-anchored network rules only. Higher scores survive the budget:
+    /// script, XHR, and document/popup rules, then other third-party host blocks.
+    pub fn compile_fast(&self, filter_text: &str) -> FastCompile {
+        let mut blocks: Vec<FastRule> = Vec::new();
+        let mut allows: Vec<FastRule> = Vec::new();
+        let mut importants: Vec<FastRule> = Vec::new();
+        let mut seen: HashSet<String> = HashSet::new();
+        let mut index: u32 = 0;
+
+        for line in filter_text.lines() {
+            let line = line.trim();
+            if line.is_empty() {
+                continue;
+            }
+            let lead = line.as_bytes()[0];
+            if lead == b'!' || lead == b'[' || line.contains("##") || line.contains("#@#") || line.contains("#?#")
+            {
+                continue;
+            }
+            let Ok(rule) = parse_simple_network(line) else {
+                continue;
+            };
+            if !rule.host.contains('.') {
+                continue;
+            }
+            let key = rule.dedup_key();
+            if !seen.insert(key) {
+                continue;
+            }
+            let fast = FastRule {
+                index,
+                score: rule.score(),
+                host: rule.host.to_ascii_lowercase(),
+                json: rule.to_json(),
+            };
+            index = index.saturating_add(1);
+            if rule.allow {
+                allows.push(fast);
+            } else if rule.important {
+                importants.push(fast);
+            } else {
+                blocks.push(fast);
+            }
+        }
+
+        let budget = self.budget;
+        let truncated = blocks.len() + importants.len() > budget;
+        blocks.sort_by(|a, b| b.score.cmp(&a.score).then(a.index.cmp(&b.index)));
+        let mut kept_blocks = Vec::new();
+        let mut kept_important = Vec::new();
+        // Important blocks override exceptions, so they take budget first.
+        importants.sort_by(|a, b| a.index.cmp(&b.index));
+        for rule in importants {
+            if kept_blocks.len() + kept_important.len() >= budget {
+                break;
+            }
+            kept_important.push(rule);
+        }
+        for rule in blocks {
+            if kept_blocks.len() + kept_important.len() >= budget {
+                break;
+            }
+            kept_blocks.push(rule);
+        }
+        kept_blocks.sort_by(|a, b| a.index.cmp(&b.index));
+
+        let (exact, parents) = index_block_hosts(&kept_blocks, &kept_important);
+        allows.retain(|rule| exception_covers(&rule.host, &exact, &parents));
+        allows.sort_by(|a, b| a.index.cmp(&b.index));
+
+        let mut json = String::with_capacity((kept_blocks.len() + allows.len() + kept_important.len()) * 160 + 2);
+        json.push('[');
+        let mut first = true;
+        push_rules(&mut json, &mut first, &kept_blocks);
+        push_rules(&mut json, &mut first, &allows);
+        push_rules(&mut json, &mut first, &kept_important);
+        json.push(']');
+
+        FastCompile {
+            json,
+            block_rules: kept_blocks.len() + kept_important.len(),
+            exception_rules: allows.len(),
+            truncated,
+        }
+    }
 }
 
 /// Public helper used by FFI.
@@ -227,6 +313,24 @@ pub fn compile_cosmetic_css(filter_text: &str) -> Result<String, String> {
 pub fn compile_filters(filter_text: &str) -> Result<CompiledFilters, String> {
     let (json, css, _) = ContentRuleCompiler::default().compile_pair(filter_text);
     Ok(CompiledFilters { json, css })
+}
+
+/// Network-only host rules shipped with the app. Cosmetic and regex filters are
+/// dropped so WebKit is not asked to test an expensive pattern on every request.
+pub const FAST_BLOCK_BUDGET: usize = 12_000;
+
+#[derive(Debug)]
+pub struct FastCompile {
+    pub json: String,
+    pub block_rules: usize,
+    pub exception_rules: usize,
+    pub truncated: bool,
+}
+
+/// Compile a compact host blocklist. Block rules are capped at [`FAST_BLOCK_BUDGET`].
+/// `@@||host^` exceptions that cover a kept block are emitted after those blocks.
+pub fn compile_fast(filter_text: &str) -> FastCompile {
+    ContentRuleCompiler::new(FAST_BLOCK_BUDGET).compile_fast(filter_text)
 }
 
 enum SimpleWrite {
@@ -292,6 +396,112 @@ fn write_simple_network(
     allows: &mut OutList,
     importants: &mut OutList,
 ) -> SimpleWrite {
+    let rule = match parse_simple_network(line) {
+        Ok(rule) => rule,
+        Err(kind) => return kind,
+    };
+    let list = bucket(rule.allow, rule.important, blocks, allows, importants);
+    let out = list.begin();
+    out.push_str(&rule.to_json());
+    SimpleWrite::Written
+}
+
+struct SimpleNet {
+    allow: bool,
+    important: bool,
+    match_case: bool,
+    third_party: Option<bool>,
+    resources: Vec<&'static str>,
+    host: String,
+    trailing_sep: bool,
+}
+
+impl SimpleNet {
+    fn score(&self) -> i32 {
+        if self.important {
+            return 10_000;
+        }
+        // Script and XHR rules remove the work that makes pages slow. A bare
+        // `||host^` does that too, because it blocks every type on an ad host.
+        // Popup-only rules do not, so they lose when the budget is full.
+        let has_script = self.resources.iter().any(|kind| *kind == "script");
+        let has_xhr = self.resources.iter().any(|kind| *kind == "raw");
+        let mut score = if has_script || has_xhr {
+            300
+        } else if self.resources.is_empty() {
+            240
+        } else if self.resources == ["document"] {
+            70
+        } else if self.resources == ["popup"] {
+            30
+        } else {
+            40
+        };
+        score += match self.third_party {
+            Some(true) => 50,
+            None => 25,
+            Some(false) => 0,
+        };
+        if self.host.matches('.').count() == 1 {
+            score += 15;
+        }
+        if is_heavy_ad_host(&self.host) {
+            score += 500;
+        }
+        score
+    }
+
+    fn dedup_key(&self) -> String {
+        let party = match self.third_party {
+            Some(true) => "3",
+            Some(false) => "1",
+            None => "*",
+        };
+        let mut key = String::with_capacity(self.host.len() + self.resources.len() * 8 + 16);
+        key.push_str(&self.host.to_ascii_lowercase());
+        key.push('|');
+        key.push(if self.allow { 'a' } else { 'b' });
+        key.push(if self.important { 'i' } else { '-' });
+        key.push_str(party);
+        key.push(if self.trailing_sep { '^' } else { '-' });
+        key.push(if self.match_case { 'c' } else { '-' });
+        for kind in &self.resources {
+            key.push(',');
+            key.push_str(kind);
+        }
+        key
+    }
+
+    fn to_json(&self) -> String {
+        let mut out = String::with_capacity(96 + self.host.len() * 2);
+        out.push_str("{\"trigger\":{\"url-filter\":\"^https?://([a-zA-Z0-9-]+\\\\.)*");
+        for b in self.host.bytes() {
+            if b == b'.' {
+                out.push_str("\\\\.");
+            } else {
+                out.push(b as char);
+            }
+        }
+        if self.trailing_sep {
+            out.push_str(TRAILING_SEPARATOR);
+        }
+        out.push('"');
+        push_case(&mut out, self.match_case);
+        push_resource_types(&mut out, &self.resources);
+        push_load_type(&mut out, self.third_party);
+        let action = if self.allow {
+            "ignore-previous-rules"
+        } else {
+            "block"
+        };
+        out.push_str("},\"action\":{\"type\":\"");
+        out.push_str(action);
+        out.push_str("\"}}");
+        out
+    }
+}
+
+fn parse_simple_network(line: &str) -> Result<SimpleNet, SimpleWrite> {
     let bytes = line.as_bytes();
     let mut i = 0;
     let mut allow = false;
@@ -300,7 +510,7 @@ fn write_simple_network(
         i = 2;
     }
     if i + 2 > bytes.len() || bytes[i] != b'|' || bytes[i + 1] != b'|' {
-        return SimpleWrite::NotSimple;
+        return Err(SimpleWrite::NotSimple);
     }
     i += 2;
     let host_start = i;
@@ -311,9 +521,9 @@ fn write_simple_network(
         }
     }
     if i == host_start {
-        return SimpleWrite::NotSimple;
+        return Err(SimpleWrite::NotSimple);
     }
-    let host = &line[host_start..i];
+    let host = line[host_start..i].to_string();
     let trailing_sep = i < bytes.len() && bytes[i] == b'^';
     if trailing_sep {
         i += 1;
@@ -323,11 +533,11 @@ fn write_simple_network(
         ""
     } else if bytes[i] == b'$' {
         if i + 1 == bytes.len() {
-            return SimpleWrite::NotSimple;
+            return Err(SimpleWrite::NotSimple);
         }
         &line[i + 1..]
     } else {
-        return SimpleWrite::NotSimple;
+        return Err(SimpleWrite::NotSimple);
     };
 
     let mut third_party: Option<bool> = None;
@@ -344,7 +554,7 @@ fn write_simple_network(
                 continue;
             }
             if opt.as_bytes().contains(&b'=') {
-                return SimpleWrite::NotSimple;
+                return Err(SimpleWrite::NotSimple);
             }
             let inverted = opt.as_bytes().first() == Some(&b'~');
             let key = opt.trim_start_matches('~');
@@ -359,7 +569,7 @@ fn write_simple_network(
                     Some(TypeKey::WebKit(wk)) if !inverted => positive.push(wk),
                     Some(TypeKey::WebKit(wk)) => negated.push(wk),
                     Some(TypeKey::Unmapped) => saw_unmapped = true,
-                    None => return SimpleWrite::Skipped,
+                    None => return Err(SimpleWrite::Skipped),
                 },
             }
         }
@@ -372,39 +582,121 @@ fn write_simple_network(
         || !negated.is_empty()
         || saw_unmapped;
     if cosmetic_only && !network {
-        return SimpleWrite::Skipped;
+        return Err(SimpleWrite::Skipped);
     }
     let Some(resources) = resolve_resource_types(&positive, &negated, saw_unmapped) else {
-        return SimpleWrite::Skipped;
+        return Err(SimpleWrite::Skipped);
     };
 
-    let list = bucket(allow, important, blocks, allows, importants);
-    let out = list.begin();
-    // Regex `^https?://([a-zA-Z0-9-]+\.)*host` with dots escaped, then JSON-escaped.
-    out.push_str("{\"trigger\":{\"url-filter\":\"^https?://([a-zA-Z0-9-]+\\\\.)*");
-    for b in host.bytes() {
-        if b == b'.' {
-            out.push_str("\\\\.");
-        } else {
-            out.push(b as char);
+    Ok(SimpleNet {
+        allow,
+        important,
+        match_case,
+        third_party,
+        resources,
+        host,
+        trailing_sep,
+    })
+}
+
+struct FastRule {
+    index: u32,
+    score: i32,
+    host: String,
+    json: String,
+}
+
+fn push_rules(dst: &mut String, first: &mut bool, rules: &[FastRule]) {
+    for rule in rules {
+        if !*first {
+            dst.push(',');
+        }
+        *first = false;
+        dst.push_str(&rule.json);
+    }
+}
+
+fn index_block_hosts(blocks: &[FastRule], importants: &[FastRule]) -> (HashSet<String>, HashSet<String>) {
+    let mut exact = HashSet::new();
+    let mut parents = HashSet::new();
+    for rule in blocks.iter().chain(importants.iter()) {
+        exact.insert(rule.host.clone());
+        let mut rest = rule.host.as_str();
+        while let Some(dot) = rest.find('.') {
+            rest = &rest[dot + 1..];
+            if !rest.contains('.') {
+                break;
+            }
+            parents.insert(rest.to_string());
         }
     }
-    if trailing_sep {
-        out.push_str(TRAILING_SEPARATOR);
+    (exact, parents)
+}
+
+/// Hosts that carry most ad scripts and frames. EasyList lists them after a long
+/// tail of one-off domains, so a flat budget would drop them.
+fn is_heavy_ad_host(host: &str) -> bool {
+    const SUFFIXES: &[&str] = &[
+        "doubleclick.net",
+        "googlesyndication.com",
+        "googleadservices.com",
+        "googletagservices.com",
+        "googletagmanager.com",
+        "2mdn.net",
+        "adservice.google.com",
+        "adnxs.com",
+        "adsrvr.org",
+        "amazon-adsystem.com",
+        "taboola.com",
+        "outbrain.com",
+        "moatads.com",
+        "scorecardresearch.com",
+        "quantserve.com",
+        "facebook.net",
+        "rubiconproject.com",
+        "pubmatic.com",
+        "openx.net",
+        "criteo.com",
+        "criteo.net",
+        "casalemedia.com",
+        "serving-sys.com",
+        "adsafeprotected.com",
+        "media.net",
+        "smartadserver.com",
+        "contextweb.com",
+        "yieldmo.com",
+        "teads.tv",
+        "3lift.com",
+        "sharethrough.com",
+    ];
+    let lowered = host.to_ascii_lowercase();
+    let host = lowered.as_bytes();
+    SUFFIXES.iter().any(|suffix| {
+        let suffix = suffix.as_bytes();
+        if host == suffix {
+            return true;
+        }
+        host.len() > suffix.len()
+            && host.ends_with(suffix)
+            && host[host.len() - suffix.len() - 1] == b'.'
+    })
+}
+
+fn exception_covers(host: &str, exact: &HashSet<String>, parents: &HashSet<String>) -> bool {
+    if exact.contains(host) || parents.contains(host) {
+        return true;
     }
-    out.push('"');
-    push_case(out, match_case);
-    push_resource_types(out, &resources);
-    push_load_type(out, third_party);
-    let action = if allow {
-        "ignore-previous-rules"
-    } else {
-        "block"
-    };
-    out.push_str("},\"action\":{\"type\":\"");
-    out.push_str(action);
-    out.push_str("\"}}");
-    SimpleWrite::Written
+    let mut rest = host;
+    while let Some(dot) = rest.find('.') {
+        rest = &rest[dot + 1..];
+        if !rest.contains('.') {
+            break;
+        }
+        if exact.contains(rest) {
+            return true;
+        }
+    }
+    false
 }
 
 fn write_network_rule(
@@ -799,5 +1091,87 @@ mod tests {
             "/foo|bar/\n||ads.example.com^\n||doubleclick.net^$denyallow=google.com\n",
         );
         assert_eq!(stats.network_rules, 1);
+    }
+
+    #[test]
+    fn fast_compile_drops_cosmetics_and_regex_rules() {
+        let compiled = compile_fast(
+            "||ads.example.com^$third-party,script\n##.adsbygoogle\n/banner\\d+/\n||tracker.example.net^\n",
+        );
+        assert_eq!(compiled.block_rules, 2);
+        assert_eq!(compiled.exception_rules, 0);
+        assert!(!compiled.json.contains("css-display-none"));
+        assert!(!compiled.json.contains("banner"));
+        let v: Value = serde_json::from_str(&compiled.json).unwrap();
+        assert_eq!(v.as_array().unwrap().len(), 2);
+        assert_eq!(v[0]["action"]["type"], "block");
+        assert_eq!(v[0]["trigger"]["resource-type"][0], "script");
+    }
+
+    #[test]
+    fn fast_compile_keeps_covering_exceptions_after_blocks() {
+        let compiled = compile_fast(
+            "@@||pagead.doubleclick.net^$script\n||doubleclick.net^\n@@||unrelated.example^\n||ads.example.com^$script\n",
+        );
+        assert_eq!(compiled.block_rules, 2);
+        assert_eq!(compiled.exception_rules, 1);
+        let v: Value = serde_json::from_str(&compiled.json).unwrap();
+        assert_eq!(v[0]["action"]["type"], "block");
+        assert_eq!(v[1]["action"]["type"], "block");
+        assert_eq!(v[2]["action"]["type"], "ignore-previous-rules");
+        let allow = v[2]["trigger"]["url-filter"].as_str().unwrap();
+        assert!(allow.contains("pagead"), "{allow}");
+    }
+
+    #[test]
+    fn fast_compile_prefers_script_rules_when_over_budget() {
+        let mut text = String::new();
+        for i in 0..6 {
+            text.push_str(&format!("||image{i}.example.net^$image\n"));
+        }
+        text.push_str("||heavy.example.net^$script,third-party\n");
+        let compiled = ContentRuleCompiler::new(3).compile_fast(&text);
+        assert_eq!(compiled.block_rules, 3);
+        assert!(compiled.truncated);
+        let v: Value = serde_json::from_str(&compiled.json).unwrap();
+        let filters: Vec<&str> = v
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|rule| rule["trigger"]["url-filter"].as_str().unwrap())
+            .collect();
+        assert!(
+            filters.iter().any(|filter| filter.contains("heavy")),
+            "{filters:?}"
+        );
+    }
+
+    #[test]
+    fn fast_compile_keeps_host_blocks_ahead_of_popups() {
+        let mut text = String::new();
+        for i in 0..4 {
+            text.push_str(&format!("||pop{i}.example.net^$popup\n"));
+        }
+        text.push_str("||ads.example.net^\n");
+        let compiled = ContentRuleCompiler::new(1).compile_fast(&text);
+        assert_eq!(compiled.block_rules, 1);
+        let v: Value = serde_json::from_str(&compiled.json).unwrap();
+        let filter = v[0]["trigger"]["url-filter"].as_str().unwrap();
+        assert!(filter.contains("ads\\.example\\.net"), "{filter}");
+        assert!(!filter.contains("pop0"), "{filter}");
+    }
+
+    #[test]
+    fn fast_compile_keeps_major_ad_hosts_when_the_budget_is_full() {
+        let mut text = String::new();
+        for i in 0..6 {
+            text.push_str(&format!("||filler{i}.example.net^\n"));
+        }
+        text.push_str("||ad.doubleclick.net^\n||pagead2.googlesyndication.com^\n");
+        let compiled = ContentRuleCompiler::new(2).compile_fast(&text);
+        assert_eq!(compiled.block_rules, 2);
+        assert!(compiled.json.contains("doubleclick"));
+        assert!(compiled.json.contains("googlesyndication"));
+        assert!(!compiled.json.contains("filler0"));
     }
 }

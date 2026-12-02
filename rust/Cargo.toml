@@ -2,12 +2,16 @@
 name = "dormouse_core"
 version = "0.1.0"
 edition = "2021"
-description = "Privacy-first filter compiler and bang parser for the Dormouse WebKit browser"
+description = "Build-time EasyList to WebKit content-rule compiler for Dormouse"
 license = "MIT"
 
 [lib]
 name = "dormouse_core"
-crate-type = ["staticlib", "rlib"]
+crate-type = ["rlib"]
+
+[[bin]]
+name = "compile_blocklist"
+path = "src/bin/compile_blocklist.rs"
 
 [dependencies]
 
@@ -18,7 +22,6 @@ serde_json = "1"
 [profile.release]
 lto = true
 codegen-units = 1
-# Prefer a smaller staticlib for the app bundle; filter compile is not latency-critical.
-opt-level = "z"
+opt-level = 3
 strip = true
 panic = "abort"

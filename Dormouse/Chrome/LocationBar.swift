@@ -298,14 +298,11 @@ struct LocationBar: View {
     }
 
     private var placeholder: String {
-        if draft.hasPrefix("!") {
-            return "Bang search — e.g. !g cats"
-        }
-        return "Search or enter website name"
+        "Search or enter website name"
     }
 
     private enum FieldGlyph {
-        case search, bang, secure, insecure, other
+        case search, secure, insecure, other
     }
 
     /// Embedded tabs already show a site icon. The lock stays in the standalone
@@ -314,7 +311,6 @@ struct LocationBar: View {
         if tabs.activeTab?.page == .history { return nil }
         let trimmed = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         if focused && trimmed.isEmpty { return .search }
-        if focused && draft.hasPrefix("!") { return .bang }
         let url = tabs.activeTab?.url
         if url == nil { return .search }
         switch url?.scheme?.lowercased() {
@@ -330,11 +326,6 @@ struct LocationBar: View {
     @ViewBuilder
     private func glyphView(_ glyph: FieldGlyph) -> some View {
         switch glyph {
-        case .bang:
-            Image(systemName: "sparkle")
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(Color.accentColor)
-                .help("Bang shortcut")
         case .search:
             Image(systemName: "magnifyingglass")
                 .font(.system(size: 12, weight: .medium))

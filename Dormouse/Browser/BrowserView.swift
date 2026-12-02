@@ -9,7 +9,6 @@ struct BrowserView: View {
         let tabs = session.ensure(appState: appState)
         BrowserChrome(
             tabs: tabs,
-            extensions: appState.extensions,
             contentRules: appState.contentRules
         )
         .background(WindowFocusBinder(tabs: tabs))
@@ -23,13 +22,11 @@ struct BrowserView: View {
 
 private struct BrowserChrome: View {
     @ObservedObject var tabs: TabManager
-    @ObservedObject var extensions: LazyExtensionManager
     @ObservedObject var contentRules: ContentRuleStore
     @StateObject private var omnibox = OmniboxPresenter()
     @State private var showFindBar = false
     @State private var chromeInsets = WindowChromeInsets()
     @State private var omniboxFrame: CGRect = .zero
-    @State private var openPopupID: String?
 
     private var isPrivateChrome: Bool {
         tabs.activeTab?.isPrivate == true
@@ -47,15 +44,13 @@ private struct BrowserChrome: View {
             } else {
                 TabBar(
                     tabs: tabs,
-                    extensions: extensions,
                     omnibox: omnibox,
                     placement: .top,
                     palette: palette,
                     rulesReady: contentRules.isReady,
                     rulesHelp: contentRules.lastError ?? "Compiling content rules…",
                     leadingInset: chromeInsets.leading,
-                    buttonCenter: chromeInsets.buttonCenter,
-                    onOpenExtension: { openPopupID = $0 }
+                    buttonCenter: chromeInsets.buttonCenter
                 )
                 .modifier(PrivateColorScheme(enabled: isPrivateChrome))
             }
@@ -63,13 +58,11 @@ private struct BrowserChrome: View {
                 if tabs.useVerticalTabs {
                     TabBar(
                         tabs: tabs,
-                        extensions: extensions,
                         omnibox: omnibox,
                         placement: .sidebar,
                         palette: palette,
                         rulesReady: contentRules.isReady,
-                        rulesHelp: contentRules.lastError ?? "Compiling content rules…",
-                        onOpenExtension: { openPopupID = $0 }
+                        rulesHelp: contentRules.lastError ?? "Compiling content rules…"
                     )
                     .modifier(PrivateColorScheme(enabled: isPrivateChrome))
                 }
@@ -88,19 +81,6 @@ private struct BrowserChrome: View {
             suggestionOverlay
         }
         .ignoresSafeArea(edges: .top)
-        .sheet(item: Binding(
-            get: { openPopupID.map(ExtensionSheetItem.init(id:)) },
-            set: { openPopupID = $0?.id }
-        )) { item in
-            ExtensionPopupView(manager: extensions, extensionID: item.id)
-                .id(item.id)
-                .frame(width: 360, height: 480)
-        }
-        .onChange(of: extensions.pendingPopupExtensionID) { _, newID in
-            guard let newID else { return }
-            openPopupID = newID
-            extensions.pendingPopupExtensionID = nil
-        }
         .onReceive(NotificationCenter.default.publisher(for: .dormouseToggleFindBar)) { note in
             if let manager = note.object as? TabManager, manager !== tabs { return }
             if note.object == nil, FocusedBrowser.tabs !== tabs { return }
@@ -143,9 +123,7 @@ private struct BrowserChrome: View {
             )
             ToolbarTrailingActions(
                 tabs: tabs,
-                extensions: extensions,
-                palette: palette,
-                onOpenExtension: { openPopupID = $0 }
+                palette: palette
             )
             .padding(.trailing, 6)
         }
