@@ -248,132 +248,6 @@ enum StartPage {
 
   ::selection { background: var(--accent-ring); }
 
-  .shortcuts {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    width: min(560px, 100%);
-    margin: 26px 0 0;
-  }
-
-  body.private .shortcuts { display: none !important; }
-
-  .shortcuts-head {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    gap: 8px;
-    margin: 0 0 8px;
-  }
-
-  .shortcuts-head span {
-    font-size: 13px;
-    font-weight: 600;
-    letter-spacing: -0.01em;
-    color: var(--muted);
-  }
-
-  .shortcuts-head button {
-    margin: 0;
-    padding: 2px 6px;
-    border: 0;
-    border-radius: 6px;
-    background: transparent;
-    color: var(--accent);
-    font: 600 12px/1.2 -apple-system, BlinkMacSystemFont, sans-serif;
-    cursor: pointer;
-  }
-
-  .shortcuts-head button:hover,
-  .shortcuts-head button:focus-visible {
-    background: color-mix(in srgb, var(--accent) 12%, transparent);
-    outline: none;
-  }
-
-  .shortcut-empty {
-    margin: 0;
-    color: var(--faint);
-    font-size: 12px;
-  }
-
-  .shortcut-empty[hidden] { display: none !important; }
-
-  #shortcut-row {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: center;
-    width: 100%;
-  }
-
-  #shortcut-row:empty { display: none; }
-
-  .shortcut {
-    position: relative;
-    width: 84px;
-    margin: 0;
-    padding: 6px 4px 8px;
-    border: 0;
-    border-radius: 10px;
-    background: transparent;
-    color: var(--fg);
-    cursor: pointer;
-    font: inherit;
-  }
-
-  .shortcut:hover,
-  .shortcut:focus-visible {
-    background: color-mix(in srgb, var(--fg) 6%, transparent);
-    outline: none;
-  }
-
-  .shortcut .glyph {
-    width: 52px;
-    height: 52px;
-    margin: 0 auto;
-    border-radius: 12px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    background: var(--tile);
-    box-shadow: inset 0 0 0 1px var(--tile-stroke);
-    font: 600 20px/1 -apple-system, BlinkMacSystemFont, sans-serif;
-  }
-
-  .shortcut .label {
-    display: block;
-    margin-top: 6px;
-    font-size: 11px;
-    font-weight: 500;
-    color: var(--muted);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-
-  .shortcut .tools {
-    position: absolute;
-    top: 2px;
-    right: 2px;
-    display: none;
-    gap: 2px;
-  }
-
-  .shortcut:hover .tools,
-  .shortcut:focus-within .tools { display: flex; }
-
-  .shortcut .tools button {
-    width: 18px;
-    height: 18px;
-    padding: 0;
-    border: 0;
-    border-radius: 50%;
-    background: var(--bg);
-    color: var(--fg);
-    box-shadow: inset 0 0 0 1px var(--tile-stroke);
-    font: 600 12px/18px -apple-system, BlinkMacSystemFont, sans-serif;
-    cursor: pointer;
-  }
-
   @media (max-height: 560px) {
     main { padding-top: 28px; }
     .mark { width: 56px; }
@@ -399,19 +273,10 @@ enum StartPage {
       <input id="q" type="text" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="Search or enter website name">
     </label>
   </form>
-  <nav id="shortcuts" class="shortcuts" aria-label="Favorites">
-    <div class="shortcuts-head">
-      <span>Favorites</span>
-      <button type="button" id="edit-favorites">Add</button>
-    </div>
-    <p id="shortcut-empty" class="shortcut-empty" hidden>No favorites yet.</p>
-    <div id="shortcut-row"></div>
-  </nav>
 </main>
 <script>
   (function () {
     var field = document.getElementById("q");
-    var edit = document.getElementById("edit-favorites");
 
     function post(message) {
       if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.dormouse) {
@@ -426,56 +291,6 @@ enum StartPage {
       post(q);
     });
 
-    if (edit) {
-      edit.addEventListener("click", function () {
-        post("__dormouse_edit__");
-      });
-    }
-
-    window.dormouseRenderShortcuts = function (items) {
-      var row = document.getElementById("shortcut-row");
-      var empty = document.getElementById("shortcut-empty");
-      if (!row || !empty) return;
-      row.replaceChildren();
-      var list = items || [];
-      empty.hidden = list.length > 0;
-      if (edit) edit.textContent = list.length ? "Edit" : "Add";
-      list.forEach(function (item) {
-        var tile = document.createElement("button");
-        tile.type = "button";
-        tile.className = "shortcut";
-        tile.title = item.url || "";
-
-        var glyph = document.createElement("div");
-        glyph.className = "glyph";
-        glyph.textContent = item.monogram || "?";
-
-        var label = document.createElement("span");
-        label.className = "label";
-        label.textContent = item.title || item.host || item.url || "";
-
-        var tools = document.createElement("div");
-        tools.className = "tools";
-
-        var remove = document.createElement("button");
-        remove.type = "button";
-        remove.textContent = "\u00d7";
-        remove.title = "Remove";
-        remove.addEventListener("click", function (event) {
-          event.stopPropagation();
-          post("__dormouse_remove__:" + (item.url || ""));
-        });
-        tools.appendChild(remove);
-
-        tile.appendChild(glyph);
-        tile.appendChild(label);
-        tile.appendChild(tools);
-        tile.addEventListener("click", function () {
-          post("__dormouse_open__:" + (item.url || ""));
-        });
-        row.appendChild(tile);
-      });
-    };
   })();
 </script>
 </body>

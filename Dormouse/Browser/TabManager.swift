@@ -103,8 +103,6 @@ final class TabManager: ObservableObject {
     /// Find calls are serialized so a clear can't be overwritten by an in-flight search.
     private var findQueue: [(WKWebView, String, Bool, (Bool) -> Void)] = []
     private var findInFlight = false
-    /// Last favorites row injected into a start page. An unchanged list skips another script injection.
-    private var shortcutSignatures: [UUID: String] = [:]
 
     private struct ClosedTab {
         let url: URL?
@@ -717,35 +715,6 @@ final class TabManager: ObservableObject {
         return StartPage.isResourceURL(url)
     }
 
-    /// Paints the new-tab shortcut row. `force` is for a freshly loaded document,
-    /// which has an empty row even when the tile list has not changed.
-    func refreshVisibleStartPageShortcuts() {
-        for (id, webView) in webViews {
-            pushStartPageShortcuts(to: webView, tabID: id, force: false)
-        }
-    }
-
-    func pushStartPageShortcuts(to webView: WKWebView, tabID: UUID, force: Bool) {
-        guard let tab = tab(for: tabID), !tab.isPrivate else { return }
-        guard let url = webView.url, StartPage.isResourceURL(url) else { return }
-        let pins = BrowserPreferences.shared.pinnedShortcuts
-        let tiles = SessionHistory.shared.shortcutTiles(pins: pins)
-        let signature = tiles
-            .map { "\($0.title)|\($0.url.absoluteString)" }
-            .joined(separator: "\n")
-        if !force, shortcutSignatures[tabID] == signature { return }
-        let previous = shortcutSignatures[tabID]
-        shortcutSignatures[tabID] = signature
-        let script = SessionHistory.shortcutScript(for: tiles)
-        webView.evaluateJavaScript(script) { [weak self] _, error in
-            guard error != nil else { return }
-            Task { @MainActor in
-                guard let self, self.shortcutSignatures[tabID] == signature else { return }
-                self.shortcutSignatures[tabID] = previous
-            }
-        }
-    }
-
     private func loadStartPage(_ webView: WKWebView, isPrivate: Bool, replace: Bool = false) {
         // `loadFileURL` pushes a back-forward entry. Reloading the page that is
         // already showing does not.
@@ -1020,7 +989,6 @@ final class TabManager: ObservableObject {
         }
         webViews.removeValue(forKey: id)
         loadStates.removeValue(forKey: id)
-        shortcutSignatures.removeValue(forKey: id)
         appliedRuleRevision.removeValue(forKey: id)
         titleObservations[id]?.invalidate()
         titleObservations.removeValue(forKey: id)
@@ -1369,7 +1337,6 @@ final class WebViewNavigator: NSObject, WKNavigationDelegate, WKUIDelegate {
             }
         } else if pageTitle != "Page unavailable" {
             FaviconStore.shared.remove(tabID: tabID)
-            tabManager?.pushStartPageShortcuts(to: webView, tabID: tabID, force: true)
             // The new-tab load commits after the field exists and steals first responder.
             // Put typing back in the address field.
             if tabManager?.activeTabID == tabID {
@@ -1561,25 +1528,6 @@ extension WebViewNavigator: WKScriptMessageHandler {
             guard let pageURL else { return }
             let allowed = StartPage.isResourceURL(pageURL) || InternalPage.isErrorDocument(pageURL)
             guard allowed else { return }
-
-            if query.hasPrefix(StartPageCommand.open) {
-                let raw = String(query.dropFirst(StartPageCommand.open.count))
-                guard let url = URL(string: raw), let normalized = SessionHistory.normalize(url) else { return }
-                self.openFromStartPage(normalized.absoluteString, in: webView)
-                return
-            }
-            if query.hasPrefix(StartPageCommand.remove) {
-                let raw = String(query.dropFirst(StartPageCommand.remove.count))
-                guard let url = URL(string: raw) else { return }
-                BrowserPreferences.shared.unpin(url: url)
-                return
-            }
-            if query == StartPageCommand.edit {
-                guard self.tabManager?.tab(for: self.tabID)?.isPrivate != true else { return }
-                guard StartPage.isResourceURL(pageURL) else { return }
-                NotificationCenter.default.post(name: .dormouseEditFavorites, object: self.tabManager)
-                return
-            }
 
             switch query {
             case "__dormouse_reload__":

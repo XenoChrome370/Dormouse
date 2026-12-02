@@ -45,10 +45,25 @@ enum SearchEngine: String, CaseIterable, Identifiable {
     }
 }
 
-/// Lightweight prefs — UserDefaults only, no sync service.
+/// Lightweight prefs. Switches stay in UserDefaults. Favorites are a file
+/// under Application Support so they survive apart from the visit log.
 @MainActor
 final class BrowserPreferences: ObservableObject {
     static let shared = BrowserPreferences()
+
+    /// Safety cap for the favorites file. The bar itself scrolls nothing; extra
+    /// sites fold into the overflow menu.
+    static let favoriteCap = 200
+
+    /// `Application Support/Dormouse`. A sandboxed launch resolves this inside the container.
+    static var supportDirectory: URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Dormouse", isDirectory: true)
+    }
+
+    private static var favoritesFile: URL {
+        supportDirectory.appendingPathComponent("favorites.json")
+    }
 
     private enum Keys {
         static let searchEngine = "dormouse.searchEngine"
@@ -83,10 +98,12 @@ final class BrowserPreferences: ObservableObject {
         }
     }
 
-    /// Sites saved on the new tab, in the order the user arranged them. At most eight.
-    /// Visits never write this list.
+    /// Saved favorites, in bar order. Visits never write this list.
     @Published var pinnedShortcuts: [PinnedShortcut] {
-        didSet { persistPins() }
+        didSet {
+            guard pinnedShortcuts != oldValue else { return }
+            persistPins()
+        }
     }
 
     private init() {
@@ -111,39 +128,44 @@ final class BrowserPreferences: ObservableObject {
         } else {
             blockAds = defaults.bool(forKey: Keys.blockAds)
         }
-        if let data = defaults.data(forKey: Keys.pinnedShortcuts),
-           let decoded = try? JSONDecoder().decode([PinnedShortcut].self, from: data)
-        {
-            var seen = Set<String>()
-            pinnedShortcuts = decoded.filter { pin in
-                guard let url = URL(string: pin.url),
-                      SessionHistory.normalize(url)?.absoluteString == pin.url,
-                      seen.insert(pin.url).inserted
-                else { return false }
-                return true
-            }
-            .prefix(SessionHistory.tileCap)
-            .map { $0 }
+        let stored = Self.loadFavorites()
+        pinnedShortcuts = stored.pins
+        if stored.needsWrite {
+            persistPins()
         } else {
-            pinnedShortcuts = []
+            BookmarkIcons.shared.sync(pinnedShortcuts)
         }
         PageConfiguration.prepareProcess()
     }
 
-    func isPinned(_ url: URL) -> Bool {
-        guard let key = SessionHistory.normalize(url)?.absoluteString else { return false }
-        return pinnedShortcuts.contains { $0.url == key }
+    func favorite(matching url: URL) -> PinnedShortcut? {
+        guard let key = SessionHistory.normalize(url)?.absoluteString else { return nil }
+        return pinnedShortcuts.first { $0.url == key }
     }
 
-    func pin(url: URL, title: String) {
-        guard let normalized = SessionHistory.normalize(url) else { return }
+    func isPinned(_ url: URL) -> Bool {
+        favorite(matching: url) != nil
+    }
+
+    var canPinAnother: Bool {
+        pinnedShortcuts.count < Self.favoriteCap
+    }
+
+    @discardableResult
+    func pin(url: URL, title: String) -> PinnedShortcut? {
+        guard let normalized = SessionHistory.normalize(url) else { return nil }
         let key = normalized.absoluteString
-        guard !pinnedShortcuts.contains(where: { $0.url == key }) else { return }
-        guard pinnedShortcuts.count < SessionHistory.tileCap else { return }
+        if let existing = pinnedShortcuts.first(where: { $0.url == key }) {
+            return existing
+        }
+        guard canPinAnother else { return nil }
         let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
         let host = normalized.host ?? ""
-        let label = String((trimmed.isEmpty ? host : trimmed).prefix(200))
-        pinnedShortcuts.append(PinnedShortcut(url: key, title: label.isEmpty ? key : label))
+        let useHost = trimmed.isEmpty || trimmed == "New Tab" || trimmed == "Page unavailable"
+        let labelSource = useHost ? (host.isEmpty ? key : host) : trimmed
+        let pin = PinnedShortcut(url: key, title: String(labelSource.prefix(200)))
+        pinnedShortcuts.append(pin)
+        return pin
     }
 
     func unpin(url: URL) {
@@ -152,37 +174,98 @@ final class BrowserPreferences: ObservableObject {
         pinnedShortcuts.removeAll { $0.url == key }
     }
 
-    /// Replaces the saved list. Empty rows are skipped. Returns a message when a row is not a site.
-    func replaceFavorites(_ drafts: [(title: String, address: String)]) -> String? {
-        var next: [PinnedShortcut] = []
-        var seen = Set<String>()
-        for draft in drafts {
-            let title = draft.title.trimmingCharacters(in: .whitespacesAndNewlines)
-            let address = draft.address.trimmingCharacters(in: .whitespacesAndNewlines)
-            if title.isEmpty && address.isEmpty { continue }
-            guard next.count < SessionHistory.tileCap else {
-                return "Favorites holds \(SessionHistory.tileCap) sites."
-            }
-            guard let url = SessionHistory.favoriteURL(from: address) else {
-                return "Enter a site address, like example.com."
-            }
-            let key = url.absoluteString
-            guard seen.insert(key).inserted else {
-                return "That address is already in Favorites."
-            }
-            let host = url.host ?? key
-            let label = String((title.isEmpty ? host : title).prefix(200))
-            next.append(PinnedShortcut(url: key, title: label))
+    /// Rewrites one saved site. Empty names fall back to the host. Returns a message when the address is not a site.
+    func updateFavorite(originalURL: String, title: String, address: String) -> String? {
+        guard let index = pinnedShortcuts.firstIndex(where: { $0.url == originalURL }) else { return nil }
+        let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedAddress = address.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let url = SessionHistory.favoriteURL(from: trimmedAddress) else {
+            return "Enter a site address, like example.com."
         }
+        let key = url.absoluteString
+        if key != originalURL && pinnedShortcuts.contains(where: { $0.url == key }) {
+            return "That address is already in Favorites."
+        }
+        let host = url.host ?? key
+        let label = String((trimmedTitle.isEmpty ? host : trimmedTitle).prefix(200))
+        var next = pinnedShortcuts
+        next[index] = PinnedShortcut(url: key, title: label.isEmpty ? key : label)
         if next != pinnedShortcuts {
             pinnedShortcuts = next
         }
         return nil
     }
 
+    func moveFavorite(_ sourceURL: String, before destinationURL: String) {
+        guard sourceURL != destinationURL,
+              let from = pinnedShortcuts.firstIndex(where: { $0.url == sourceURL }),
+              let destination = pinnedShortcuts.firstIndex(where: { $0.url == destinationURL })
+        else { return }
+        var next = pinnedShortcuts
+        let item = next.remove(at: from)
+        let index = from < destination ? destination - 1 : destination
+        next.insert(item, at: index)
+        pinnedShortcuts = next
+    }
+
+    func moveFavoriteToEnd(_ sourceURL: String) {
+        guard let from = pinnedShortcuts.firstIndex(where: { $0.url == sourceURL }),
+              from != pinnedShortcuts.count - 1
+        else { return }
+        var next = pinnedShortcuts
+        let item = next.remove(at: from)
+        next.append(item)
+        pinnedShortcuts = next
+    }
+
     private func persistPins() {
-        let data = try? JSONEncoder().encode(pinnedShortcuts)
-        UserDefaults.standard.set(data, forKey: Keys.pinnedShortcuts)
-        SessionHistory.postShortcutsChanged()
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        if let data = try? encoder.encode(pinnedShortcuts) {
+            do {
+                try FileManager.default.createDirectory(
+                    at: Self.supportDirectory,
+                    withIntermediateDirectories: true
+                )
+                try data.write(to: Self.favoritesFile, options: .atomic)
+                UserDefaults.standard.removeObject(forKey: Keys.pinnedShortcuts)
+            } catch {
+                // Keep the list in memory. The next edit tries the file again.
+            }
+        }
+        BookmarkIcons.shared.sync(pinnedShortcuts)
+    }
+
+    /// Prefers the favorites file. A missing file migrates the old UserDefaults list once.
+    private static func loadFavorites() -> (pins: [PinnedShortcut], needsWrite: Bool) {
+        let defaults = UserDefaults.standard
+        if let data = try? Data(contentsOf: favoritesFile),
+           let decoded = try? JSONDecoder().decode([PinnedShortcut].self, from: data) {
+            defaults.removeObject(forKey: Keys.pinnedShortcuts)
+            let pins = sanitize(decoded)
+            return (pins, pins != decoded)
+        }
+        if let data = defaults.data(forKey: Keys.pinnedShortcuts),
+           let decoded = try? JSONDecoder().decode([PinnedShortcut].self, from: data) {
+            return (sanitize(decoded), true)
+        }
+        return ([], false)
+    }
+
+    private static func sanitize(_ decoded: [PinnedShortcut]) -> [PinnedShortcut] {
+        var seen = Set<String>()
+        var pins: [PinnedShortcut] = []
+        for pin in decoded {
+            guard pins.count < favoriteCap else { break }
+            guard let url = URL(string: pin.url),
+                  SessionHistory.normalize(url)?.absoluteString == pin.url,
+                  seen.insert(pin.url).inserted
+            else { continue }
+            let title = pin.title
+                .replacingOccurrences(of: "\n", with: " ")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            pins.append(PinnedShortcut(url: pin.url, title: String(title.prefix(200))))
+        }
+        return pins
     }
 }

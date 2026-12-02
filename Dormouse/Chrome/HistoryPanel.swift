@@ -146,8 +146,8 @@ struct HistoryPanel: View {
                         .frame(width: 16, height: 16)
                 }
                 .buttonStyle(.borderless)
-                .disabled(!pinned && preferences.pinnedShortcuts.count >= SessionHistory.tileCap)
-                .help(pinned ? "Remove from Favorites" : "Add to Favorites")
+                .disabled(!pinned && !preferences.canPinAnother)
+                .help(pinned ? "Remove from Favorites" : (preferences.canPinAnother ? "Add to Favorites" : "Favorites is full"))
 
                 Button(role: .destructive) {
                     history.remove(url: entry.url)

@@ -18,6 +18,8 @@ struct TabBar: View {
     var leadingInset: CGFloat = 8
     /// Distance from the top of the window to the traffic-light center.
     var buttonCenter: CGFloat = 16
+    /// When false, the favorites bar draws the progress line instead.
+    var showsBottomHairline: Bool = true
 
     @State private var hoveredTabID: UUID?
     @State private var draggingTabID: UUID?
@@ -78,7 +80,9 @@ struct TabBar: View {
         .frame(height: barHeight)
         .background(palette.bar)
         .overlay(alignment: .bottom) {
-            ChromeHairline(progress: tabs, color: palette.separator)
+            if showsBottomHairline {
+                ChromeHairline(progress: tabs, color: palette.separator)
+            }
         }
     }
 

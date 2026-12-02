@@ -24,8 +24,8 @@ private struct BrowserChrome: View {
     @ObservedObject var tabs: TabManager
     @ObservedObject var contentRules: ContentRuleStore
     @StateObject private var omnibox = OmniboxPresenter()
+    @ObservedObject private var preferences = BrowserPreferences.shared
     @State private var showFindBar = false
-    @State private var editingFavorites = false
     @State private var chromeInsets = WindowChromeInsets()
     @State private var omniboxFrame: CGRect = .zero
 
@@ -51,9 +51,14 @@ private struct BrowserChrome: View {
                     rulesReady: contentRules.isReady,
                     rulesHelp: contentRules.lastError ?? "Compiling content rules…",
                     leadingInset: chromeInsets.leading,
-                    buttonCenter: chromeInsets.buttonCenter
+                    buttonCenter: chromeInsets.buttonCenter,
+                    showsBottomHairline: preferences.pinnedShortcuts.isEmpty
                 )
                 .modifier(PrivateColorScheme(enabled: isPrivateChrome))
+            }
+            if !preferences.pinnedShortcuts.isEmpty {
+                FavoritesBar(tabs: tabs, palette: palette)
+                    .modifier(PrivateColorScheme(enabled: isPrivateChrome))
             }
             HStack(spacing: 0) {
                 if tabs.useVerticalTabs {
@@ -95,17 +100,6 @@ private struct BrowserChrome: View {
             if note.object == nil, FocusedBrowser.tabs !== tabs { return }
             tabs.showHistory()
         }
-        .onReceive(NotificationCenter.default.publisher(for: .dormouseShortcutsChanged)) { _ in
-            tabs.refreshVisibleStartPageShortcuts()
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .dormouseEditFavorites)) { note in
-            if let manager = note.object as? TabManager, manager !== tabs { return }
-            if note.object == nil, FocusedBrowser.tabs !== tabs { return }
-            editingFavorites = true
-        }
-        .sheet(isPresented: $editingFavorites) {
-            FavoritesEditor()
-        }
     }
 
     private var windowTitle: String {
@@ -141,7 +135,9 @@ private struct BrowserChrome: View {
         .frame(height: controlPad + 32 + 6)
         .background(palette.bar)
         .overlay(alignment: .bottom) {
-            ChromeHairline(progress: tabs, color: palette.separator)
+            if preferences.pinnedShortcuts.isEmpty {
+                ChromeHairline(progress: tabs, color: palette.separator)
+            }
         }
     }
 

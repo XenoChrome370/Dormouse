@@ -19,39 +19,16 @@ struct HistoryMatch: Identifiable, Equatable {
     var id: String { url.absoluteString }
 }
 
-struct ShortcutTile: Equatable {
-    var url: URL
-    var title: String
-    var host: String
-
-    var monogram: String {
-        var source = host
-        if source.hasPrefix("www.") {
-            source.removeFirst(4)
-        }
-        let character = source.first(where: { $0.isLetter || $0.isNumber }) ?? "?"
-        return String(character).uppercased()
-    }
-}
-
-/// Commands the staged new-tab page posts through the existing `dormouse` handler.
-enum StartPageCommand {
-    static let open = "__dormouse_open__:"
-    static let remove = "__dormouse_remove__:"
-    static let edit = "__dormouse_edit__"
-}
-
 /// Visit log for this launch only.
 ///
 /// Caps are deliberate: 400 unique pages, no disk, no bodies, no favicons.
 /// Private tabs never enter the list. Quit drops the process and the log with it.
-/// Favorites live in `BrowserPreferences`, not here.
+/// Favorites are a file in Application Support, not this log.
 @MainActor
 final class SessionHistory: ObservableObject {
     static let shared = SessionHistory()
 
     nonisolated static let pageCap = 400
-    nonisolated static let tileCap = 8
     nonisolated static let suggestionCap = 6
 
     @Published private(set) var entries: [HistoryEntry] = []
@@ -149,16 +126,6 @@ final class SessionHistory: ObservableObject {
         }
     }
 
-    /// Saved favorites only, in the order the user arranged them.
-    func shortcutTiles(pins: [PinnedShortcut]) -> [ShortcutTile] {
-        pins.prefix(Self.tileCap).compactMap { pin in
-            guard let url = URL(string: pin.url), let normalized = Self.normalize(url) else { return nil }
-            let host = normalized.host ?? ""
-            let title = pin.title.isEmpty ? (host.isEmpty ? normalized.absoluteString : host) : pin.title
-            return ShortcutTile(url: normalized, title: title, host: host)
-        }
-    }
-
     /// An http(s) address for a favorite. A bare host gets `https`.
     static func favoriteURL(from raw: String) -> URL? {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -167,26 +134,6 @@ final class SessionHistory: ObservableObject {
         let withScheme = trimmed.contains("://") ? trimmed : "https://" + trimmed
         guard let url = URL(string: withScheme) else { return nil }
         return normalize(url)
-    }
-
-    static func shortcutScript(for tiles: [ShortcutTile]) -> String {
-        let objects: [[String: Any]] = tiles.map { tile in
-            [
-                "url": tile.url.absoluteString,
-                "title": tile.title,
-                "host": tile.host,
-                "monogram": tile.monogram,
-            ]
-        }
-        let data = (try? JSONSerialization.data(withJSONObject: objects)) ?? Data("[]".utf8)
-        var json = String(decoding: data, as: UTF8.self)
-        json = json.replacingOccurrences(of: "\u{2028}", with: "\\u2028")
-        json = json.replacingOccurrences(of: "\u{2029}", with: "\\u2029")
-        return """
-        if (typeof window.dormouseRenderShortcuts === "function") {
-          window.dormouseRenderShortcuts(\(json));
-        }
-        """
     }
 
     /// http(s) only. Strips fragments, credentials, and common click-tracking parameters.
@@ -234,11 +181,5 @@ final class SessionHistory: ObservableObject {
         }
         if path.isEmpty { return host }
         return host + path
-    }
-
-    static func postShortcutsChanged() {
-        DispatchQueue.main.async {
-            NotificationCenter.default.post(name: .dormouseShortcutsChanged, object: nil)
-        }
     }
 }

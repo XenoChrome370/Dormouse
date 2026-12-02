@@ -6,6 +6,7 @@ import WebKit
 ///
 /// Caps are deliberate: 64 hosts, each stored as a 16pt bitmap, ephemeral
 /// URL session with no disk cache. Nothing here survives quitting the app.
+/// Favorites keep their own icon files beside the favorites list.
 @MainActor
 final class FaviconStore: ObservableObject {
     static let shared = FaviconStore()
@@ -68,6 +69,7 @@ final class FaviconStore: ObservableObject {
             guard self.hosts[tabID] == host else { return }
             self.memory.setObject(image, forKey: host as NSString, cost: 32 * 32 * 4)
             self.images[tabID] = image
+            BookmarkIcons.shared.adopt(image, host: host)
             self.jobs[tabID] = nil
         }
     }
@@ -79,7 +81,25 @@ final class FaviconStore: ObservableObject {
         images.removeValue(forKey: tabID)
     }
 
-    private static func hostKey(_ url: URL?) -> String? {
+    func cachedImage(for url: URL) -> NSImage? {
+        guard let host = Self.hostKey(url) else { return nil }
+        return memory.object(forKey: host as NSString)
+    }
+
+    /// `/favicon.ico` for a favorite. Same-site only, and the result stays in the memory cache.
+    func fetchIcon(for page: URL) async -> NSImage? {
+        guard let host = Self.hostKey(page) else { return nil }
+        if let cached = memory.object(forKey: host as NSString) {
+            return cached
+        }
+        guard let iconURL = URL(string: "/favicon.ico", relativeTo: page)?.absoluteURL else { return nil }
+        guard Self.isUsableIcon(iconURL, page: page) else { return nil }
+        guard let data = await Self.loadData(from: iconURL), let image = Self.thumbnail(from: data) else { return nil }
+        memory.setObject(image, forKey: host as NSString, cost: 32 * 32 * 4)
+        return image
+    }
+
+    static func hostKey(_ url: URL?) -> String? {
         guard let url, let host = url.host?.lowercased(), !host.isEmpty else { return nil }
         let scheme = url.scheme?.lowercased()
         guard scheme == "http" || scheme == "https" else { return nil }
@@ -169,6 +189,8 @@ final class FaviconStore: ObservableObject {
         ] as CFDictionary
         guard let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, thumbOptions) else { return nil }
         guard cg.width > 0, cg.height > 0, cg.width <= 32, cg.height <= 32 else { return nil }
-        return NSImage(cgImage: cg, size: NSSize(width: 16, height: 16))
+        let image = NSImage(cgImage: cg, size: NSSize(width: 16, height: 16))
+        image.isTemplate = false
+        return image
     }
 }
