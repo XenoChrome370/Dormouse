@@ -3,14 +3,22 @@ import SwiftUI
 
 struct LocationBar: View {
     @ObservedObject var tabs: TabManager
+    @ObservedObject private var preferences = BrowserPreferences.shared
     @FocusState private var focused: Bool
     @State private var draft: String = ""
     @State private var hoveringOmnibox = false
+    @State private var suggestions: [HistoryMatch] = []
+    @State private var highlightedSuggestion: Int?
 
     var body: some View {
-        HStack(spacing: 2) {
+        HStack(alignment: .top, spacing: 2) {
             navButtons
-            omnibox
+            VStack(alignment: .leading, spacing: 4) {
+                omnibox
+                if !suggestions.isEmpty {
+                    suggestionList
+                }
+            }
         }
     }
 
@@ -69,12 +77,36 @@ struct LocationBar: View {
                     .focused($focused)
                     .foregroundStyle(focused || tabs.activeTab?.url == nil ? Color.primary : Color.clear)
                     .onSubmit {
-                        tabs.navigateActive(to: draft)
-                        focused = false
-                        DispatchQueue.main.async {
-                            tabs.activeWebView()?.window?.makeFirstResponder(tabs.activeWebView())
+                        if let index = highlightedSuggestion, suggestions.indices.contains(index) {
+                            choose(suggestions[index])
+                        } else {
+                            tabs.navigateActive(to: draft)
+                            focused = false
+                            suggestions = []
+                            highlightedSuggestion = nil
+                            DispatchQueue.main.async {
+                                tabs.activeWebView()?.window?.makeFirstResponder(tabs.activeWebView())
+                            }
                         }
                     }
+                    .onKeyPress(keys: [.downArrow, .upArrow]) { press in
+                        moveHighlight(press.key == .downArrow ? 1 : -1)
+                    }
+            }
+
+            if let id = tabs.activeTabID, let zoom = tabs.zoomFactors[id], abs(zoom - 1) > 0.01 {
+                Button {
+                    tabs.resetZoom()
+                } label: {
+                    Text("\(Int((zoom * 100).rounded()))%")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Capsule().fill(Color.primary.opacity(0.08)))
+                }
+                .buttonStyle(.plain)
+                .help("Actual size (⌘0)")
             }
 
             if focused && !draft.isEmpty {
@@ -106,18 +138,23 @@ struct LocationBar: View {
                 .fill(ChromeTheme.omniboxFill)
                 .overlay(
                     RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .strokeBorder(
-                            focused ? ChromeTheme.omniboxFocusedStroke : Color.primary.opacity(0.04),
-                            lineWidth: focused ? 1.5 : 1
-                        )
+                        .strokeBorder(omniboxBorder, lineWidth: focused ? 1.5 : 1)
                 )
         )
         .onHover { hoveringOmnibox = $0 }
         .onChange(of: tabs.activeTabID) { _, _ in
             syncFromActiveTab()
+            refreshSuggestions()
         }
         .onChange(of: tabs.activeTab?.url) { _, _ in
             if !focused { syncFromActiveTab() }
+        }
+        .onChange(of: tabs.activeTab?.isPrivate) { _, _ in
+            refreshSuggestions()
+        }
+        .onChange(of: draft) { _, _ in
+            highlightedSuggestion = nil
+            refreshSuggestions()
         }
         .onChange(of: focused) { _, isFocused in
             if isFocused {
@@ -126,6 +163,8 @@ struct LocationBar: View {
                 selectAllInFieldEditor()
             } else {
                 syncFromActiveTab()
+                suggestions = []
+                highlightedSuggestion = nil
             }
         }
         .onAppear { syncFromActiveTab() }
@@ -161,12 +200,17 @@ struct LocationBar: View {
         .truncationMode(.tail)
     }
 
+    private var omniboxBorder: Color {
+        if focused { return ChromeTheme.omniboxFocusedStroke }
+        if tabs.activeTab?.isPrivate == true { return ChromeTheme.privateAccent.opacity(0.45) }
+        return Color.primary.opacity(0.06)
+    }
+
     private var placeholder: String {
         if draft.hasPrefix("!") {
             return "Bang search — e.g. !g cats"
         }
-        let engine = BrowserPreferences.shared.searchEngine.title
-        return "Search \(engine) or type a URL"
+        return "Search \(preferences.searchEngine.title) or type a URL"
     }
 
     @ViewBuilder
@@ -195,6 +239,84 @@ struct LocationBar: View {
             Image(systemName: "globe")
                 .font(.system(size: 12))
                 .foregroundStyle(.secondary)
+        }
+    }
+
+    private var suggestionList: some View {
+        VStack(spacing: 0) {
+            ForEach(Array(suggestions.enumerated()), id: \.element.id) { index, match in
+                Button {
+                    choose(match)
+                } label: {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(match.title)
+                            .font(.system(size: 13))
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+                        Text(match.detail)
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(index == highlightedSuggestion ? Color.accentColor.opacity(0.16) : Color.clear)
+                }
+                .buttonStyle(.plain)
+                .onHover { inside in
+                    if inside { highlightedSuggestion = index }
+                }
+            }
+        }
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.08))
+        )
+        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func refreshSuggestions() {
+        let trimmed = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        let next: [HistoryMatch]
+        if focused, !trimmed.isEmpty, tabs.activeTab?.isPrivate != true {
+            next = SessionHistory.shared.suggestions(matching: trimmed)
+        } else {
+            next = []
+        }
+        if next != suggestions {
+            suggestions = next
+        }
+        if let index = highlightedSuggestion, !next.indices.contains(index) {
+            highlightedSuggestion = nil
+        }
+    }
+
+    private func moveHighlight(_ delta: Int) -> KeyPress.Result {
+        guard !suggestions.isEmpty else { return .ignored }
+        if delta > 0 {
+            if let current = highlightedSuggestion {
+                highlightedSuggestion = min(suggestions.count - 1, current + 1)
+            } else {
+                highlightedSuggestion = 0
+            }
+        } else if let current = highlightedSuggestion {
+            highlightedSuggestion = current == 0 ? nil : current - 1
+        }
+        return .handled
+    }
+
+    private func choose(_ match: HistoryMatch) {
+        let target = match.url.absoluteString
+        suggestions = []
+        highlightedSuggestion = nil
+        focused = false
+        draft = LocationResolver.displayString(for: match.url)
+        tabs.navigateActive(to: target)
+        DispatchQueue.main.async {
+            tabs.activeWebView()?.window?.makeFirstResponder(tabs.activeWebView())
         }
     }
 
@@ -277,4 +399,6 @@ extension Notification.Name {
     static let dormouseToggleFindBar = Notification.Name("dormouse.toggleFindBar")
     static let dormouseFindNext = Notification.Name("dormouse.findNext")
     static let dormouseFindPrevious = Notification.Name("dormouse.findPrevious")
+    static let dormouseShowHistory = Notification.Name("dormouse.showHistory")
+    static let dormouseShortcutsChanged = Notification.Name("dormouse.shortcutsChanged")
 }

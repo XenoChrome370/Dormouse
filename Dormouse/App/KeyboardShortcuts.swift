@@ -31,6 +31,7 @@ enum KeyboardShortcuts {
                 ("⌘F", "Find in Page"),
                 ("⌘G", "Find Next"),
                 ("⌘⇧G", "Find Previous"),
+                ("⌘Y", "History"),
                 ("⌘⇧C", "Copy Current URL"),
             ]
         ),
@@ -216,6 +217,17 @@ struct BrowserCommands: Commands {
                 FocusedBrowser.tabs?.useVerticalTabs.toggle()
             }
             .keyboardShortcut("b", modifiers: [.command, .shift])
+        }
+
+        CommandMenu("History") {
+            Button("Show All History") {
+                if let tabs = FocusedBrowser.tabs {
+                    NotificationCenter.default.post(name: .dormouseShowHistory, object: tabs)
+                } else {
+                    NotificationCenter.default.post(name: .dormouseShowHistory, object: nil)
+                }
+            }
+            .keyboardShortcut("y", modifiers: .command)
         }
     }
 }

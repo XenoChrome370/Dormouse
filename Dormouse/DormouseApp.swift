@@ -14,8 +14,7 @@ struct DormouseApp: App {
                 }
                 .frame(minWidth: 900, minHeight: 600)
         }
-        .windowStyle(.titleBar)
-        .windowToolbarStyle(.unified(showsTitle: false))
+        .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1180, height: 760)
         .commands {
             BrowserCommands()

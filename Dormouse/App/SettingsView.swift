@@ -165,6 +165,17 @@ private struct PrivacySettingsPane: View {
                 Text("Cookie policy applies to new pages. Existing tabs keep their current WebKit store.")
             }
 
+            Section {
+                Text("Normal tabs are remembered until you quit. Private tabs are not recorded.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Button("Clear Session History", role: .destructive) {
+                    SessionHistory.shared.clear()
+                }
+            } header: {
+                Text("History")
+            }
+
             if let error = contentRules.lastError {
                 Section("Diagnostics") {
                     Text(error)

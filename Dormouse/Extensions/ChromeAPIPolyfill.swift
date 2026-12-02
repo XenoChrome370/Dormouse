@@ -213,7 +213,15 @@ enum ChromeAPIPolyfill {
     }
 
     private static func jsonString(_ value: String) -> String {
-        let data = try? JSONSerialization.data(withJSONObject: value, options: [])
-        return data.flatMap { String(data: $0, encoding: .utf8) } ?? "\"\""
+        // A bare string is a JSON fragment. Without `.fragmentsAllowed`,
+        // JSONSerialization raises NSInvalidArgumentException — `try?` does not
+        // catch it, and opening a popup SIGTRAPs inside AppKit layout.
+        guard let data = try? JSONSerialization.data(
+            withJSONObject: value,
+            options: [.fragmentsAllowed]
+        ), let text = String(data: data, encoding: .utf8) else {
+            return "\"\""
+        }
+        return text
     }
 }

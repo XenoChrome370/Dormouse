@@ -8,6 +8,7 @@ struct FindBar: View {
     @FocusState private var focused: Bool
     @State private var query = ""
     @State private var matchFound: Bool?
+    @State private var pendingFind: Task<Void, Never>?
 
     var body: some View {
         HStack(spacing: 8) {
@@ -50,23 +51,33 @@ struct FindBar: View {
                 dismiss()
             }
         }
-        .padding(.horizontal, 12)
+        .padding(.horizontal, 10)
         .padding(.vertical, 6)
-        .background(ChromeTheme.findBarBackground)
-        .overlay(alignment: .bottom) {
-            Rectangle()
-                .fill(Color.primary.opacity(0.08))
-                .frame(height: 1)
-        }
+        .frame(maxWidth: 380)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(ChromeTheme.findBarBackground)
+                .shadow(color: Color.black.opacity(0.16), radius: 12, y: 4)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.1), lineWidth: 1)
+        )
         .onAppear {
             focused = true
             if !query.isEmpty { find(backwards: false) }
         }
         .onChange(of: query) { _, newValue in
+            pendingFind?.cancel()
             if newValue.isEmpty {
                 clearHighlights()
                 matchFound = nil
-            } else {
+                return
+            }
+            // A short pause keeps WKWebView.find off the per-keystroke path.
+            pendingFind = Task {
+                try? await Task.sleep(nanoseconds: 100_000_000)
+                guard !Task.isCancelled else { return }
                 find(backwards: false)
             }
         }
@@ -90,6 +101,11 @@ struct FindBar: View {
         .onExitCommand {
             dismiss()
         }
+        .onDisappear {
+            pendingFind?.cancel()
+            pendingFind = nil
+            clearHighlights()
+        }
         .animation(.easeOut(duration: 0.12), value: matchFound)
     }
 
@@ -105,10 +121,12 @@ struct FindBar: View {
     }
 
     private func clearHighlights() {
-        tabs.findInActiveTab("", backwards: false) { _ in }
+        tabs.clearFindHighlight()
     }
 
     private func dismiss() {
+        pendingFind?.cancel()
+        pendingFind = nil
         clearHighlights()
         isPresented = false
         DispatchQueue.main.async {

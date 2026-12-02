@@ -38,6 +38,17 @@ struct ExtensionIconView: View {
 
     private var loadedImage: NSImage? {
         guard let iconPath else { return nil }
-        return NSImage(contentsOf: iconPath)
+        let key = iconPath as NSURL
+        if let cached = Self.cache.object(forKey: key) { return cached }
+        guard let image = NSImage(contentsOf: iconPath) else { return nil }
+        Self.cache.setObject(image, forKey: key)
+        return image
     }
+
+    /// Toolbar icons are redrawn with the chrome. Read each file once.
+    private static let cache: NSCache<NSURL, NSImage> = {
+        let cache = NSCache<NSURL, NSImage>()
+        cache.countLimit = 48
+        return cache
+    }()
 }

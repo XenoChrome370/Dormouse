@@ -39,7 +39,6 @@ struct WindowFocusBinder: NSViewRepresentable {
     final class FocusProbeView: NSView {
         weak var tabs: TabManager?
         private var becomeKeyObserver: NSObjectProtocol?
-        private var resignObserver: NSObjectProtocol?
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
@@ -50,6 +49,9 @@ struct WindowFocusBinder: NSViewRepresentable {
                 FocusedBrowser.activate(tabs)
             }
 
+            // Keep the last browser window as the command target when Settings
+            // (or another panel) becomes key. The next browser window replaces it
+            // in didBecomeKey; the reference is weak, so closing the window drops it.
             becomeKeyObserver = NotificationCenter.default.addObserver(
                 forName: NSWindow.didBecomeKeyNotification,
                 object: window,
@@ -58,17 +60,6 @@ struct WindowFocusBinder: NSViewRepresentable {
                 Task { @MainActor in
                     guard let tabs = self?.tabs else { return }
                     FocusedBrowser.activate(tabs)
-                }
-            }
-
-            resignObserver = NotificationCenter.default.addObserver(
-                forName: NSWindow.didResignKeyNotification,
-                object: window,
-                queue: .main
-            ) { [weak self] _ in
-                Task { @MainActor in
-                    guard let tabs = self?.tabs else { return }
-                    FocusedBrowser.clear(tabs)
                 }
             }
         }
@@ -81,10 +72,6 @@ struct WindowFocusBinder: NSViewRepresentable {
             if let becomeKeyObserver {
                 NotificationCenter.default.removeObserver(becomeKeyObserver)
                 self.becomeKeyObserver = nil
-            }
-            if let resignObserver {
-                NotificationCenter.default.removeObserver(resignObserver)
-                self.resignObserver = nil
             }
         }
     }

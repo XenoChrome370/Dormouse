@@ -293,13 +293,93 @@ enum StartPage {
 
   ::selection { background: var(--accent-ring); }
 
-  .mark, h1, .meta, form, .hints {
+  .shortcuts:not([hidden]) {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 4px;
+    width: min(640px, 100%);
+    margin: 22px 0 0;
+    padding: 0;
+  }
+
+  body.private .shortcuts { display: none !important; }
+
+  .shortcut {
+    position: relative;
+    width: 92px;
+    margin: 0;
+    padding: 8px 6px 10px;
+    border: 0;
+    border-radius: 12px;
+    background: transparent;
+    color: var(--fg);
+    cursor: pointer;
+    font: inherit;
+  }
+
+  .shortcut:hover,
+  .shortcut:focus-visible {
+    background: color-mix(in srgb, var(--fg) 6%, transparent);
+    outline: none;
+  }
+
+  .shortcut .glyph {
+    width: 48px;
+    height: 48px;
+    margin: 0 auto;
+    border-radius: 50%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: var(--key-bg);
+    border: 1px solid var(--key-stroke);
+    font: 600 18px/1 -apple-system, BlinkMacSystemFont, sans-serif;
+  }
+
+  .shortcut .label {
+    display: block;
+    margin-top: 8px;
+    font-size: 12px;
+    font-weight: 450;
+    color: var(--muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .shortcut .tools {
+    position: absolute;
+    top: 4px;
+    right: 4px;
+    display: none;
+    gap: 2px;
+  }
+
+  .shortcut:hover .tools,
+  .shortcut:focus-within .tools { display: flex; }
+
+  .shortcut .tools button {
+    width: 18px;
+    height: 18px;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    background: var(--field);
+    color: var(--fg);
+    box-shadow: 0 0 0 1px var(--stroke);
+    font: 600 12px/18px -apple-system, BlinkMacSystemFont, sans-serif;
+    cursor: pointer;
+  }
+
+  .mark, h1, .meta, form, .shortcuts, .hints {
     animation: rise 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
   }
   h1 { animation-delay: 40ms; }
   .meta { animation-delay: 80ms; }
   form { animation-delay: 110ms; }
-  .hints { animation-delay: 160ms; }
+  .shortcuts { animation-delay: 140ms; }
+  .hints { animation-delay: 180ms; }
 
   @keyframes rise {
     from { opacity: 0; transform: translateY(10px); }
@@ -316,7 +396,7 @@ enum StartPage {
 
   @media (prefers-reduced-motion: reduce) {
     input { transition: none; }
-    .mark, h1, .meta, form, .hints { animation: none; }
+    .mark, h1, .meta, form, .shortcuts, .hints { animation: none; }
   }
 </style>
 </head>
@@ -338,6 +418,7 @@ enum StartPage {
       <input id="q" type="text" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" autofocus placeholder="Search {{ENGINE}} or type a URL">
     </label>
   </form>
+  <nav id="shortcuts" class="shortcuts" aria-label="Shortcuts" hidden></nav>
   <ul class="hints">
     <li><kbd>⌘</kbd><kbd>L</kbd> Focus address bar</li>
     <li><kbd>⌘</kbd><kbd>T</kbd> New tab</li>
@@ -358,14 +439,77 @@ enum StartPage {
     var field = document.getElementById("q");
     try { field.focus(); } catch (e) {}
 
+    function post(message) {
+      if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.dormouse) {
+        window.webkit.messageHandlers.dormouse.postMessage(message);
+      }
+    }
+
     document.getElementById("go").addEventListener("submit", function (event) {
       event.preventDefault();
       var q = field.value.trim();
       if (!q) return;
-      if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.dormouse) {
-        window.webkit.messageHandlers.dormouse.postMessage(q);
-      }
+      post(q);
     });
+
+    window.dormouseRenderShortcuts = function (items) {
+      var row = document.getElementById("shortcuts");
+      if (!row) return;
+      row.replaceChildren();
+      if (!items || !items.length) {
+        row.hidden = true;
+        return;
+      }
+      row.hidden = false;
+      items.forEach(function (item) {
+        var tile = document.createElement("button");
+        tile.type = "button";
+        tile.className = "shortcut";
+        tile.title = item.url || "";
+
+        var glyph = document.createElement("div");
+        glyph.className = "glyph";
+        glyph.textContent = item.monogram || "?";
+
+        var label = document.createElement("span");
+        label.className = "label";
+        label.textContent = item.title || item.host || item.url || "";
+
+        var tools = document.createElement("div");
+        tools.className = "tools";
+
+        if (!item.pinned && item.canPin) {
+          var pin = document.createElement("button");
+          pin.type = "button";
+          pin.textContent = "\u2605";
+          pin.title = "Pin";
+          pin.addEventListener("click", function (event) {
+            event.stopPropagation();
+            post("__dormouse_pin__:" + (item.url || ""));
+          });
+          tools.appendChild(pin);
+        }
+
+        var remove = document.createElement("button");
+        remove.type = "button";
+        remove.textContent = "\u00d7";
+        remove.title = item.pinned ? "Unpin" : "Hide";
+        remove.addEventListener("click", function (event) {
+          event.stopPropagation();
+          if (item.pinned) post("__dormouse_unpin__:" + (item.url || ""));
+          else post("__dormouse_hide__:" + (item.host || ""));
+        });
+        tools.appendChild(remove);
+
+        tile.appendChild(glyph);
+        tile.appendChild(label);
+        tile.appendChild(tools);
+        tile.addEventListener("click", function () {
+          post("__dormouse_open__:" + (item.url || ""));
+        });
+        row.appendChild(tile);
+      });
+    };
   })();
 </script>
 </body>

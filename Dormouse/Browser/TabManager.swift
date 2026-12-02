@@ -40,10 +40,16 @@ final class TabManager: ObservableObject {
 
     @Published var tabs: [BrowserTab] = []
     @Published var activeTabID: UUID?
-    @Published var splitSecondaryTabID: UUID?
     @Published var isSplitViewEnabled = false
+    /// Left/right panes stay put when focus moves. `activeTabID` is the focused one.
+    @Published var splitLeftID: UUID?
+    @Published var splitRightID: UUID?
     /// Primary pane width fraction when split (0.28…0.72).
     @Published var splitRatio: CGFloat = 0.5
+    /// Zoom for tabs that aren't at 100%. Missing means 1 — kept off `BrowserTab` so the strip doesn't redraw.
+    @Published private(set) var zoomFactors: [UUID: CGFloat] = [:]
+    /// Link target under the pointer. Only the status bubble observes this.
+    let status = StatusModel()
     @Published var useVerticalTabs: Bool {
         didSet { BrowserPreferences.shared.useVerticalTabs = useVerticalTabs }
     }
@@ -57,10 +63,17 @@ final class TabManager: ObservableObject {
     private let contentRules: ContentRuleStore
     private let extensions: LazyExtensionManager
     private var rulesCancellable: AnyCancellable?
+    private var prefsCancellable: AnyCancellable?
     private var titleObservations: [UUID: NSKeyValueObservation] = [:]
     private var urlObservations: [UUID: NSKeyValueObservation] = [:]
     /// Reclaims idle new-tab WKWebViews (start pages only — no session state to lose).
     private var hibernationTimer: Timer?
+    /// Find calls are serialized so a clear can't be overwritten by an in-flight search.
+    private var findQueue: [(WKWebView, String, Bool, (Bool) -> Void)] = []
+    private var findInFlight = false
+    /// Last shortcut row injected into a start page, so a visit-count bump does not
+    /// evaluate JavaScript again. Includes the pin bit, not just the URL.
+    private var shortcutSignatures: [UUID: String] = [:]
 
     var cosmeticUserScript: WKUserScript? { contentRules.cosmeticScript }
 
@@ -74,6 +87,10 @@ final class TabManager: ObservableObject {
         self.contentRules = contentRules
         self.extensions = extensions
         self.useVerticalTabs = BrowserPreferences.shared.useVerticalTabs
+        prefsCancellable = BrowserPreferences.shared.$useVerticalTabs.sink { [weak self] value in
+            guard let self, self.useVerticalTabs != value else { return }
+            self.useVerticalTabs = value
+        }
         rulesCancellable = contentRules.$revision.sink { [weak self] revision in
             guard revision > 0 else { return }
             self?.applyRulesToExistingWebViews()
@@ -98,11 +115,6 @@ final class TabManager: ObservableObject {
         tabs.first { $0.id == activeTabID }
     }
 
-    var splitSecondaryTab: BrowserTab? {
-        guard let splitSecondaryTabID else { return nil }
-        return tabs.first { $0.id == splitSecondaryTabID }
-    }
-
     // MARK: - Tab lifecycle
 
     @discardableResult
@@ -117,6 +129,14 @@ final class TabManager: ObservableObject {
         webViews[tab.id] = webView
         withAnimation(Self.tabStripAnimation) {
             tabs.append(tab)
+            // A new tab replaces whichever pane is focused, so it is actually visible.
+            if isSplitViewEnabled {
+                if activeTabID == splitRightID {
+                    splitRightID = tab.id
+                } else if splitLeftID != nil {
+                    splitLeftID = tab.id
+                }
+            }
             activeTabID = tab.id
         }
 
@@ -146,29 +166,27 @@ final class TabManager: ObservableObject {
             }
         }
 
+        let closingLeft = splitLeftID == id
+        let closingRight = splitRightID == id
         destroyWebView(for: id)
+        status.set("")
 
         withAnimation(Self.tabStripAnimation) {
             tabs.remove(at: index)
 
-            if splitSecondaryTabID == id {
-                splitSecondaryTabID = nil
+            if closingLeft || closingRight {
+                let survivor = closingLeft ? splitRightID : splitLeftID
+                splitLeftID = nil
+                splitRightID = nil
                 isSplitViewEnabled = false
-            }
-
-            if activeTabID == id {
+                if activeTabID == id {
+                    activeTabID = survivor ?? tabs[safe: index]?.id ?? tabs[safe: index - 1]?.id ?? tabs.first?.id
+                }
+            } else if activeTabID == id {
                 // Prefer the right-hand neighbor (Chrome), then left, then first.
                 activeTabID = tabs[safe: index]?.id
                     ?? tabs[safe: index - 1]?.id
                     ?? tabs.first?.id
-            }
-
-            // Never leave both panes pointing at the same tab.
-            if isSplitViewEnabled, activeTabID == splitSecondaryTabID {
-                splitSecondaryTabID = tabs.first(where: { $0.id != activeTabID })?.id
-                if splitSecondaryTabID == nil {
-                    isSplitViewEnabled = false
-                }
             }
         }
 
@@ -239,13 +257,22 @@ final class TabManager: ObservableObject {
     }
 
     func adjustZoom(_ delta: CGFloat) {
-        guard let webView = activeWebView() else { return }
-        let next = min(3.0, max(0.5, webView.pageZoom + delta))
+        guard let id = activeTabID, let webView = activeWebView() else { return }
+        let current = zoomFactors[id] ?? webView.pageZoom
+        let next = ((min(3.0, max(0.5, current + delta)) * 10).rounded()) / 10
+        guard abs(next - current) > 0.001 else { return }
         webView.pageZoom = next
+        if abs(next - 1) < 0.01 {
+            zoomFactors[id] = nil
+        } else {
+            zoomFactors[id] = next
+        }
     }
 
     func resetZoom() {
-        activeWebView()?.pageZoom = 1.0
+        guard let id = activeTabID else { return }
+        activeWebView()?.pageZoom = 1
+        zoomFactors[id] = nil
     }
 
     func findInActiveTab(_ query: String, backwards: Bool, completion: @escaping (Bool) -> Void) {
@@ -253,32 +280,61 @@ final class TabManager: ObservableObject {
             completion(false)
             return
         }
+        findQueue.append((webView, query, backwards, completion))
+        pumpFindQueue()
+    }
+
+    /// Drop the yellow find overlay. An empty `find` is a no-op on this WebKit,
+    /// so search for a character that cannot appear in a page.
+    func clearFindHighlight() {
+        guard let webView = activeWebView() else { return }
+        findQueue.append((webView, "\u{FFFC}", false, { _ in }))
+        pumpFindQueue()
+    }
+
+    private func pumpFindQueue() {
+        guard !findInFlight, !findQueue.isEmpty else { return }
+        let (webView, query, backwards, completion) = findQueue.removeFirst()
+        findInFlight = true
         let config = WKFindConfiguration()
         config.backwards = backwards
         config.wraps = true
         config.caseSensitive = false
         webView.find(query, configuration: config) { result in
-            DispatchQueue.main.async {
+            DispatchQueue.main.async { [weak self] in
                 completion(result.matchFound)
+                self?.findInFlight = false
+                self?.pumpFindQueue()
             }
         }
     }
 
     func selectTab(_ id: UUID) {
-        // In split view, clicking the secondary pane swaps roles so both hosts
-        // keep distinct WKWebViews.
-        if isSplitViewEnabled,
-           id == splitSecondaryTabID,
-           let current = activeTabID,
-           current != id
-        {
-            splitSecondaryTabID = current
+        guard tabs.contains(where: { $0.id == id }) else { return }
+        if isSplitViewEnabled, id != splitLeftID, id != splitRightID {
+            // Show the chosen tab in the focused pane. The other pane stays put.
+            if activeTabID == splitRightID {
+                splitRightID = id
+            } else {
+                splitLeftID = id
+            }
         }
-        activeTabID = id
+        if activeTabID != id {
+            status.set("")
+            activeTabID = id
+        }
         _ = ensureWebView(for: id)
-        if isSplitViewEnabled, let secondary = splitSecondaryTabID {
-            _ = ensureWebView(for: secondary)
+        if isSplitViewEnabled {
+            if let splitLeftID { _ = ensureWebView(for: splitLeftID) }
+            if let splitRightID { _ = ensureWebView(for: splitRightID) }
         }
+    }
+
+    /// Click inside a pane. Focus follows the pointer; the pages do not trade places.
+    func focusPane(_ id: UUID) {
+        guard isSplitViewEnabled, id == splitLeftID || id == splitRightID, activeTabID != id else { return }
+        status.set("")
+        activeTabID = id
     }
 
     /// Chrome: ⌘1…⌘8 select tab by 1-based index; ⌘9 jumps to last.
@@ -393,26 +449,25 @@ final class TabManager: ObservableObject {
     func toggleSplitView() {
         if isSplitViewEnabled {
             isSplitViewEnabled = false
-            splitSecondaryTabID = nil
+            splitLeftID = nil
+            splitRightID = nil
             return
         }
         guard let active = activeTabID else { return }
-        let privateBrowsing = activeTab?.isPrivate ?? false
-
-        if let secondary = nextTabID(after: active) {
-            splitSecondaryTabID = secondary
+        let other: UUID
+        if let existing = nextTabID(after: active) {
+            other = existing
         } else {
-            let created = newTab(privateBrowsing: privateBrowsing, focusOmnibox: true)
-            splitSecondaryTabID = created.id
+            let created = newTab(privateBrowsing: activeTab?.isPrivate ?? false, focusOmnibox: false)
+            other = created.id
             activeTabID = active
         }
-
-        if splitSecondaryTabID == active {
-            splitSecondaryTabID = nil
-            isSplitViewEnabled = false
-            return
-        }
+        guard other != active else { return }
+        splitLeftID = active
+        splitRightID = other
         isSplitViewEnabled = true
+        _ = ensureWebView(for: active)
+        _ = ensureWebView(for: other)
     }
 
     private func nextTabID(after id: UUID) -> UUID? {
@@ -446,6 +501,7 @@ final class TabManager: ObservableObject {
             }
         }
         contentRules.apply(to: controller)
+        controller.addUserScript(PageBridge.statusScript)
         appliedRuleRevision[id] = revision
     }
 
@@ -463,6 +519,7 @@ final class TabManager: ObservableObject {
 
         let coordinator = WebViewNavigator(tabID: tab.id, tabManager: self, extensions: extensions)
         config.userContentController.add(coordinator, name: "dormouse")
+        config.userContentController.add(coordinator, name: PageBridge.statusHandler)
         extensions.installBridge(on: config.userContentController)
         webView.navigationDelegate = coordinator
         webView.uiDelegate = coordinator
@@ -597,6 +654,38 @@ final class TabManager: ObservableObject {
         return StartPage.isResourceURL(url)
     }
 
+    /// Paints the new-tab shortcut row. `force` is for a freshly loaded document,
+    /// which has an empty row even when the tile list has not changed.
+    func refreshVisibleStartPageShortcuts() {
+        for (id, webView) in webViews {
+            pushStartPageShortcuts(to: webView, tabID: id, force: false)
+        }
+    }
+
+    func pushStartPageShortcuts(to webView: WKWebView, tabID: UUID, force: Bool) {
+        guard let tab = tab(for: tabID), !tab.isPrivate else { return }
+        guard let url = webView.url, StartPage.isResourceURL(url) else { return }
+        let pins = BrowserPreferences.shared.pinnedShortcuts
+        let tiles = SessionHistory.shared.shortcutTiles(pins: pins)
+        let signature = tiles
+            .map { "\($0.pinned ? "1" : "0")|\($0.url.absoluteString)" }
+            .joined(separator: "\n")
+        if !force, shortcutSignatures[tabID] == signature { return }
+        let previous = shortcutSignatures[tabID]
+        shortcutSignatures[tabID] = signature
+        let script = SessionHistory.shortcutScript(
+            for: tiles,
+            canPin: pins.count < SessionHistory.tileCap
+        )
+        webView.evaluateJavaScript(script) { [weak self] _, error in
+            guard error != nil else { return }
+            Task { @MainActor in
+                guard let self, self.shortcutSignatures[tabID] == signature else { return }
+                self.shortcutSignatures[tabID] = previous
+            }
+        }
+    }
+
     private func loadStartPage(_ webView: WKWebView, isPrivate: Bool, replace: Bool = false) {
         _ = replace
         // File URL + relative PNGs: tiny HTML per tab, marks decoded once from disk.
@@ -609,7 +698,7 @@ final class TabManager: ObservableObject {
 
     /// Drop WKWebViews that only show the static new-tab page and are not visible.
     private func hibernateIdleStartPages() {
-        let pinned = Set([activeTabID, splitSecondaryTabID].compactMap { $0 })
+        let pinned = Set([activeTabID, splitLeftID, splitRightID].compactMap { $0 })
         for tab in tabs {
             guard !pinned.contains(tab.id) else { continue }
             guard tab.url == nil else { continue }
@@ -643,6 +732,9 @@ final class TabManager: ObservableObject {
         }
         webViews.removeValue(forKey: id)
         loadStates.removeValue(forKey: id)
+        zoomFactors.removeValue(forKey: id)
+        shortcutSignatures.removeValue(forKey: id)
+        FaviconStore.shared.remove(tabID: id)
         appliedRuleRevision.removeValue(forKey: id)
         titleObservations[id]?.invalidate()
         titleObservations.removeValue(forKey: id)
@@ -760,6 +852,55 @@ final class TabLoadState: ObservableObject {
     }
 }
 
+/// Hovered-link text. Isolated from `TabManager` so pointer moves don't redraw the tab strip.
+@MainActor
+final class StatusModel: ObservableObject {
+    @Published private(set) var text = ""
+    private var lastSet = Date.distantPast
+
+    func set(_ raw: String) {
+        let clipped = raw.count > 300 ? String(raw.prefix(300)) : raw
+        let next = clipped
+            .replacingOccurrences(of: "\n", with: " ")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard next != text else { return }
+        let now = Date()
+        // Empty hides the bubble immediately; other updates are throttled so a
+        // page that posts in a loop can't rebuild chrome every frame.
+        if !next.isEmpty && now.timeIntervalSince(lastSet) < 0.05 { return }
+        lastSet = now
+        text = next
+    }
+}
+
+/// Page-world bridge shared by every tab web view. One script instance, one handler name.
+enum PageBridge {
+    static let statusHandler = "dormouseStatus"
+
+    static let statusScript = WKUserScript(
+        source: """
+        (function(){
+          var last = "";
+          function send(value) {
+            if (value === last) return;
+            last = value;
+            try { webkit.messageHandlers.dormouseStatus.postMessage(value); } catch (e) {}
+          }
+          addEventListener("mouseover", function(event) {
+            var target = event.target;
+            var link = target && target.closest ? target.closest("a[href]") : null;
+            send(link && link.href ? link.href : "");
+          }, true);
+          addEventListener("mouseout", function(event) {
+            if (!event.relatedTarget) send("");
+          }, true);
+        })();
+        """,
+        injectionTime: .atDocumentStart,
+        forMainFrameOnly: true
+    )
+}
+
 // MARK: - Navigation delegate
 
 @MainActor
@@ -797,6 +938,7 @@ final class WebViewNavigator: NSObject, WKNavigationDelegate, WKUIDelegate {
         progressObservation = nil
         let controller = trackedWebView?.configuration.userContentController
         controller?.removeScriptMessageHandler(forName: "dormouse")
+        controller?.removeScriptMessageHandler(forName: PageBridge.statusHandler)
         controller?.removeScriptMessageHandler(forName: ChromeAPIPolyfill.messageHandlerName)
         trackedWebView = nil
     }
@@ -851,9 +993,7 @@ final class WebViewNavigator: NSObject, WKNavigationDelegate, WKUIDelegate {
 
         let controller = webView.configuration.userContentController
         controller.removeAllUserScripts()
-        if let script = tabManager?.cosmeticUserScript {
-            controller.addUserScript(script)
-        }
+        addBaseScripts(to: controller)
         for script in extras {
             controller.addUserScript(script)
         }
@@ -862,9 +1002,14 @@ final class WebViewNavigator: NSObject, WKNavigationDelegate, WKUIDelegate {
     private func restoreBaseScripts(on webView: WKWebView) {
         let controller = webView.configuration.userContentController
         controller.removeAllUserScripts()
+        addBaseScripts(to: controller)
+    }
+
+    private func addBaseScripts(to controller: WKUserContentController) {
         if let script = tabManager?.cosmeticUserScript {
             controller.addUserScript(script)
         }
+        controller.addUserScript(PageBridge.statusScript)
     }
 
     func webView(
@@ -897,6 +1042,9 @@ final class WebViewNavigator: NSObject, WKNavigationDelegate, WKUIDelegate {
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
         lastPublishedProgress = 0.05
         tabManager?.setLoad(progress: 0.05, isLoading: true, for: tabID)
+        let destination = pendingNavigationURL ?? Self.publicURL(from: webView.url)
+        FaviconStore.shared.prepare(tabID: tabID, url: destination)
+        tabManager?.status.set("")
         mutate { tab in
             tab.isLoading = true
             tab.canGoBack = webView.canGoBack
@@ -927,9 +1075,9 @@ final class WebViewNavigator: NSObject, WKNavigationDelegate, WKUIDelegate {
         pendingNavigationURL = nil
         lastPublishedProgress = 1
         tabManager?.setLoad(progress: 1, isLoading: false, for: tabID)
+        let pageTitle = webView.title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         mutate { tab in
             tab.isLoading = false
-            let pageTitle = webView.title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             if publicURL == nil {
                 // Keep the failed URL while the about: error page is up so Retry works.
                 if pageTitle == "Page unavailable" {
@@ -944,6 +1092,14 @@ final class WebViewNavigator: NSObject, WKNavigationDelegate, WKUIDelegate {
             }
             tab.canGoBack = webView.canGoBack
             tab.canGoForward = webView.canGoForward
+        }
+        let isPrivate = tabManager?.tabs.first(where: { $0.id == tabID })?.isPrivate ?? true
+        if let publicURL {
+            FaviconStore.shared.noteFinished(tabID: tabID, url: publicURL, webView: webView)
+            SessionHistory.shared.record(url: publicURL, title: pageTitle, isPrivate: isPrivate)
+        } else if pageTitle != "Page unavailable" {
+            FaviconStore.shared.remove(tabID: tabID)
+            tabManager?.pushStartPageShortcuts(to: webView, tabID: tabID, force: true)
         }
     }
 
@@ -1093,7 +1249,18 @@ extension WebViewNavigator: WKScriptMessageHandler {
         _ userContentController: WKUserContentController,
         didReceive message: WKScriptMessage
     ) {
-        guard message.name == "dormouse", let query = message.body as? String else { return }
+        let name = message.name
+        let body = message.body as? String
+        if name == PageBridge.statusHandler {
+            let text = body ?? ""
+            let isMain = message.frameInfo.isMainFrame
+            Task { @MainActor in
+                guard isMain else { return }
+                self.tabManager?.status.set(text)
+            }
+            return
+        }
+        guard name == "dormouse", let query = body else { return }
         let webView = message.webView
         let frameURL = message.frameInfo.request.url
         Task { @MainActor in
@@ -1104,6 +1271,31 @@ extension WebViewNavigator: WKScriptMessageHandler {
             let scheme = pageURL.scheme?.lowercased()
             let allowed = scheme == "about" || StartPage.isResourceURL(pageURL)
             guard allowed else { return }
+
+            if query.hasPrefix(StartPageCommand.open) {
+                let raw = String(query.dropFirst(StartPageCommand.open.count))
+                guard let url = URL(string: raw), let normalized = SessionHistory.normalize(url) else { return }
+                self.openFromStartPage(normalized.absoluteString, in: webView)
+                return
+            }
+            if query.hasPrefix(StartPageCommand.unpin) {
+                let raw = String(query.dropFirst(StartPageCommand.unpin.count))
+                guard let url = URL(string: raw) else { return }
+                BrowserPreferences.shared.unpin(url: url)
+                return
+            }
+            if query.hasPrefix(StartPageCommand.pin) {
+                let raw = String(query.dropFirst(StartPageCommand.pin.count))
+                guard let url = URL(string: raw), let normalized = SessionHistory.normalize(url) else { return }
+                let title = SessionHistory.shared.title(for: normalized) ?? normalized.host ?? ""
+                BrowserPreferences.shared.pin(url: normalized, title: title)
+                return
+            }
+            if query.hasPrefix(StartPageCommand.hide) {
+                let host = String(query.dropFirst(StartPageCommand.hide.count))
+                SessionHistory.shared.hide(host: host)
+                return
+            }
 
             switch query {
             case "__dormouse_reload__":

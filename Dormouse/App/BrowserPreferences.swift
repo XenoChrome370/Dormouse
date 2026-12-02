@@ -2,6 +2,13 @@ import Combine
 import Foundation
 import SwiftUI
 
+struct PinnedShortcut: Codable, Equatable, Identifiable {
+    var url: String
+    var title: String
+
+    var id: String { url }
+}
+
 enum SearchEngine: String, CaseIterable, Identifiable {
     case duckduckgo
     case google
@@ -49,6 +56,7 @@ final class BrowserPreferences: ObservableObject {
         static let blockThirdPartyCookies = "dormouse.blockThirdPartyCookies"
         static let hostActivation = "dormouse.hostActivation"
         static let disabledExtensions = "dormouse.disabledExtensions"
+        static let pinnedShortcuts = "dormouse.pinnedShortcuts"
     }
 
     @Published var searchEngine: SearchEngine {
@@ -68,6 +76,11 @@ final class BrowserPreferences: ObservableObject {
 
     @Published var hostActivationGloballyEnabled: Bool {
         didSet { UserDefaults.standard.set(hostActivationGloballyEnabled, forKey: Keys.hostActivation) }
+    }
+
+    /// Explicit new-tab pins. A preference, not a visit log. At most eight.
+    @Published var pinnedShortcuts: [PinnedShortcut] {
+        didSet { persistPins() }
     }
 
     var disabledExtensionIDs: Set<String> {
@@ -95,6 +108,51 @@ final class BrowserPreferences: ObservableObject {
             blockThirdPartyCookies = defaults.bool(forKey: Keys.blockThirdPartyCookies)
         }
         hostActivationGloballyEnabled = defaults.bool(forKey: Keys.hostActivation)
+        if let data = defaults.data(forKey: Keys.pinnedShortcuts),
+           let decoded = try? JSONDecoder().decode([PinnedShortcut].self, from: data)
+        {
+            var seen = Set<String>()
+            pinnedShortcuts = decoded.filter { pin in
+                guard let url = URL(string: pin.url),
+                      SessionHistory.normalize(url)?.absoluteString == pin.url,
+                      seen.insert(pin.url).inserted
+                else { return false }
+                return true
+            }
+            .prefix(SessionHistory.tileCap)
+            .map { $0 }
+        } else {
+            pinnedShortcuts = []
+        }
         PrivacyDefaults.applyCookiePolicy(blockThirdPartyCookies)
+    }
+
+    func isPinned(_ url: URL) -> Bool {
+        guard let key = SessionHistory.normalize(url)?.absoluteString else { return false }
+        return pinnedShortcuts.contains { $0.url == key }
+    }
+
+    func pin(url: URL, title: String) {
+        guard let normalized = SessionHistory.normalize(url) else { return }
+        let key = normalized.absoluteString
+        guard !pinnedShortcuts.contains(where: { $0.url == key }) else { return }
+        guard pinnedShortcuts.count < SessionHistory.tileCap else { return }
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let host = normalized.host ?? ""
+        let label = String((trimmed.isEmpty ? host : trimmed).prefix(200))
+        pinnedShortcuts.append(PinnedShortcut(url: key, title: label.isEmpty ? key : label))
+    }
+
+    func unpin(url: URL) {
+        guard let key = SessionHistory.normalize(url)?.absoluteString else { return }
+        guard pinnedShortcuts.contains(where: { $0.url == key }) else { return }
+        pinnedShortcuts.removeAll { $0.url == key }
+    }
+
+    private func persistPins() {
+        let data = try? JSONEncoder().encode(pinnedShortcuts)
+        UserDefaults.standard.set(data, forKey: Keys.pinnedShortcuts)
+        SessionHistory.shared.noteShortcutPreferencesChanged()
+        SessionHistory.postShortcutsChanged()
     }
 }
