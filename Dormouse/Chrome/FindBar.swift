@@ -9,6 +9,8 @@ struct FindBar: View {
     @State private var query = ""
     @State private var matchFound: Bool?
     @State private var pendingFind: Task<Void, Never>?
+    @State private var findToken = 0
+    @State private var searchedWebView: WKWebView?
 
     var body: some View {
         HStack(spacing: 8) {
@@ -69,19 +71,24 @@ struct FindBar: View {
         }
         .onChange(of: query) { _, newValue in
             pendingFind?.cancel()
+            findToken += 1
+            let token = findToken
+            clearSearchedHighlight()
+            matchFound = nil
             if newValue.isEmpty {
-                clearHighlights()
-                matchFound = nil
                 return
             }
             // A short pause keeps WKWebView.find off the per-keystroke path.
             pendingFind = Task {
                 try? await Task.sleep(nanoseconds: 100_000_000)
-                guard !Task.isCancelled else { return }
-                find(backwards: false)
+                guard !Task.isCancelled, token == findToken else { return }
+                find(backwards: false, token: token)
             }
         }
         .onChange(of: tabs.activeTabID) { _, _ in
+            findToken += 1
+            clearSearchedHighlight()
+            matchFound = nil
             if isPresented, !query.isEmpty {
                 find(backwards: false)
             }
@@ -104,30 +111,51 @@ struct FindBar: View {
         .onDisappear {
             pendingFind?.cancel()
             pendingFind = nil
-            clearHighlights()
+            findToken += 1
+            clearSearchedHighlight()
         }
         .animation(.easeOut(duration: 0.12), value: matchFound)
     }
 
-    private func find(backwards: Bool) {
+    private func find(backwards: Bool, token: Int? = nil) {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
             matchFound = nil
             return
         }
+        let activeToken: Int
+        if let token {
+            activeToken = token
+        } else {
+            findToken += 1
+            activeToken = findToken
+        }
+        let tabID = tabs.activeTabID
+        let webView = tabs.activeWebView()
+        if let previous = searchedWebView, previous !== webView {
+            tabs.clearFindHighlight(in: previous)
+        }
+        searchedWebView = webView
         tabs.findInActiveTab(trimmed, backwards: backwards) { found in
+            guard activeToken == findToken, tabID == tabs.activeTabID else { return }
             matchFound = found
         }
     }
 
-    private func clearHighlights() {
-        tabs.clearFindHighlight()
+    private func clearSearchedHighlight() {
+        if let searchedWebView {
+            tabs.clearFindHighlight(in: searchedWebView)
+            self.searchedWebView = nil
+        } else {
+            tabs.clearFindHighlight()
+        }
     }
 
     private func dismiss() {
         pendingFind?.cancel()
         pendingFind = nil
-        clearHighlights()
+        findToken += 1
+        clearSearchedHighlight()
         isPresented = false
         DispatchQueue.main.async {
             tabs.activeWebView()?.window?.makeFirstResponder(tabs.activeWebView())

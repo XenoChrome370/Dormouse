@@ -26,7 +26,6 @@ private struct BrowserChrome: View {
     @ObservedObject var extensions: LazyExtensionManager
     @ObservedObject var contentRules: ContentRuleStore
     @State private var showFindBar = false
-    @State private var showHistory = false
     @State private var chromeInsets = WindowChromeInsets()
 
     private var isPrivateChrome: Bool {
@@ -74,10 +73,7 @@ private struct BrowserChrome: View {
         .onReceive(NotificationCenter.default.publisher(for: .dormouseShowHistory)) { note in
             if let manager = note.object as? TabManager, manager !== tabs { return }
             if note.object == nil, FocusedBrowser.tabs !== tabs { return }
-            showHistory.toggle()
-            if showHistory {
-                tabs.activeWebView()?.window?.makeFirstResponder(nil)
-            }
+            tabs.showHistory()
         }
         .onReceive(NotificationCenter.default.publisher(for: .dormouseShortcutsChanged)) { _ in
             tabs.refreshVisibleStartPageShortcuts()
@@ -94,15 +90,7 @@ private struct BrowserChrome: View {
         VStack(spacing: 0) {
             toolbar
             NavigationProgressBar(tabs: tabs)
-            ZStack {
-                SplitViewContainer(tabs: tabs)
-                if showHistory {
-                    HistoryPanel(tabs: tabs) {
-                        showHistory = false
-                    }
-                    .transition(.opacity)
-                }
-            }
+            SplitViewContainer(tabs: tabs)
         }
         .overlay(alignment: .topTrailing) {
             if showFindBar {
@@ -115,7 +103,6 @@ private struct BrowserChrome: View {
             StatusBubble(model: tabs.status)
         }
         .animation(.easeOut(duration: 0.16), value: showFindBar)
-        .animation(.easeOut(duration: 0.16), value: showHistory)
     }
 
     /// Chrome layout: nav + omnibox left/center, extensions/window actions on the right.

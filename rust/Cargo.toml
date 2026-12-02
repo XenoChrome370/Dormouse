@@ -12,6 +12,7 @@ crate-type = ["staticlib", "rlib"]
 [dependencies]
 
 [dev-dependencies]
+regex = "1"
 serde_json = "1"
 
 [profile.release]

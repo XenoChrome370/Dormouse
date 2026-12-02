@@ -65,11 +65,11 @@ final class ExtensionRuntime {
 
         let webView = WKWebView(frame: .zero, configuration: config)
 
-        if let relative = metadata.popupRelativePath {
-            let popupURL = metadata.directoryURL.appendingPathComponent(relative)
+        if let relative = metadata.popupRelativePath,
+           let popupURL = ExtensionPath.fileURL(root: metadata.directoryURL, relativePath: relative) {
             webView.loadFileURL(popupURL, allowingReadAccessTo: metadata.directoryURL)
-        } else if let options = metadata.optionsRelativePath {
-            let optionsURL = metadata.directoryURL.appendingPathComponent(options)
+        } else if let options = metadata.optionsRelativePath,
+                  let optionsURL = ExtensionPath.fileURL(root: metadata.directoryURL, relativePath: options) {
             webView.loadFileURL(optionsURL, allowingReadAccessTo: metadata.directoryURL)
         }
 
@@ -90,11 +90,12 @@ final class ExtensionRuntime {
         }
 
         let href = url.absoluteString
+        let world = LazyExtensionManager.contentWorld(for: metadata.id)
         var scripts: [WKUserScript] = []
 
         let polyfill = ChromeAPIPolyfill.source(extensionID: metadata.id, context: .contentScript)
         scripts.append(
-            WKUserScript(source: polyfill, injectionTime: .atDocumentStart, forMainFrameOnly: false)
+            WKUserScript(source: polyfill, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: world)
         )
 
         for entry in metadata.contentScripts {
@@ -113,7 +114,8 @@ final class ExtensionRuntime {
                     WKUserScript(
                         source: source,
                         injectionTime: injectionTime,
-                        forMainFrameOnly: !(entry.allFrames ?? false)
+                        forMainFrameOnly: !(entry.allFrames ?? false),
+                        in: world
                     )
                 )
             }
@@ -132,7 +134,12 @@ final class ExtensionRuntime {
                 })();
                 """
                 scripts.append(
-                    WKUserScript(source: source, injectionTime: .atDocumentStart, forMainFrameOnly: !(entry.allFrames ?? false))
+                    WKUserScript(
+                        source: source,
+                        injectionTime: .atDocumentStart,
+                        forMainFrameOnly: !(entry.allFrames ?? false),
+                        in: world
+                    )
                 )
             }
         }
@@ -174,8 +181,8 @@ final class ExtensionRuntime {
         if let cached = scriptSourceCache[relativePath] {
             return cached
         }
-        let scriptURL = metadata.directoryURL.appendingPathComponent(relativePath)
-        guard let source = try? String(contentsOf: scriptURL, encoding: .utf8) else {
+        guard let scriptURL = ExtensionPath.fileURL(root: metadata.directoryURL, relativePath: relativePath),
+              let source = try? String(contentsOf: scriptURL, encoding: .utf8) else {
             return nil
         }
         scriptSourceCache[relativePath] = source
@@ -234,41 +241,109 @@ final class ExtensionRuntime {
     }
 }
 
-/// Minimal Chrome-compatible match-pattern checker (`*://*.example.com/*`).
-enum HostMatcher {
-    private static let lock = NSLock()
-    private static var cache: [String: NSRegularExpression] = [:]
-    private static var cacheOrder: [String] = []
-    private static let cacheLimit = 64
+/// Resolves an extension-relative path and rejects anything outside `root`.
+enum ExtensionPath {
+    static func fileURL(root: URL, relativePath: String) -> URL? {
+        let rootURL = root.standardizedFileURL
+        var relative = relativePath.replacingOccurrences(of: "\\", with: "/")
+        while relative.hasPrefix("/") {
+            relative.removeFirst()
+        }
+        if relative.isEmpty { return nil }
+        let parts = relative.split(separator: "/", omittingEmptySubsequences: false)
+        if parts.contains(where: { $0 == ".." }) { return nil }
+        let url = rootURL.appendingPathComponent(relative).standardizedFileURL
+        let rootPath = rootURL.path
+        let path = url.path
+        let prefix = rootPath.hasSuffix("/") ? rootPath : rootPath + "/"
+        guard path == rootPath || path.hasPrefix(prefix) else { return nil }
+        return url
+    }
+}
 
+/// Chrome match patterns (`*://*.example.com/*`), not a substring search.
+///
+/// The scheme, host, and path are matched separately. `*` as a scheme is only
+/// http/https, an optional port is ignored, and `*.example.com` includes the apex.
+enum HostMatcher {
     static func matches(pattern: String, url: String) -> Bool {
-        if pattern == "<all_urls>" { return true }
-        guard let expression = compiled(pattern) else { return false }
-        let range = NSRange(url.startIndex..<url.endIndex, in: url)
-        return expression.firstMatch(in: url, options: [], range: range) != nil
+        guard let parsed = URL(string: url), let scheme = parsed.scheme?.lowercased() else {
+            return false
+        }
+        if pattern == "<all_urls>" {
+            return scheme == "http" || scheme == "https" || scheme == "file"
+        }
+        guard let parts = parse(pattern) else { return false }
+        guard schemeMatches(parts.scheme, scheme) else { return false }
+        guard hostMatches(parts.host, parsed.host?.lowercased() ?? "") else { return false }
+        return pathMatches(parts.path, pathForMatch(parsed))
     }
 
-    private static func compiled(_ pattern: String) -> NSRegularExpression? {
-        lock.lock()
-        defer { lock.unlock() }
-        if let cached = cache[pattern] {
-            return cached
+    private struct Parts {
+        var scheme: String
+        var host: String
+        var path: String
+    }
+
+    private static func parse(_ pattern: String) -> Parts? {
+        guard let separator = pattern.range(of: "://") else { return nil }
+        let scheme = pattern[..<separator.lowerBound].lowercased()
+        let rest = pattern[separator.upperBound...]
+        guard let slash = rest.firstIndex(of: "/") else { return nil }
+        let host = normalizePatternHost(String(rest[..<slash]).lowercased())
+        let path = String(rest[slash...])
+        guard !scheme.isEmpty, !host.isEmpty, path.hasPrefix("/") else { return nil }
+        return Parts(scheme: scheme, host: host, path: path)
+    }
+
+    /// `*://host:8443/path` and `*://[::1]:443/path` match the host alone.
+    private static func normalizePatternHost(_ host: String) -> String {
+        if host.hasPrefix("[") {
+            guard let end = host.firstIndex(of: "]") else { return host }
+            let start = host.index(after: host.startIndex)
+            guard start < end else { return host }
+            return String(host[start..<end])
         }
-        // `*.example.com` should also match the apex host.
-        let normalized = pattern.replacingOccurrences(of: "://*.", with: "://(*.)?")
-        var regex = NSRegularExpression.escapedPattern(for: normalized)
-        regex = regex.replacingOccurrences(of: "\\(\\*\\.\\)\\?", with: "([^/]+\\.)?")
-        regex = regex.replacingOccurrences(of: "\\*", with: ".*")
-        regex = "^\(regex)$"
-        guard let expression = try? NSRegularExpression(pattern: regex, options: [.caseInsensitive]) else {
-            return nil
+        guard let colon = host.firstIndex(of: ":") else { return host }
+        return String(host[..<colon])
+    }
+
+    private static func schemeMatches(_ pattern: String, _ scheme: String) -> Bool {
+        if pattern == "*" {
+            return scheme == "http" || scheme == "https"
         }
-        cache[pattern] = expression
-        cacheOrder.append(pattern)
-        while cacheOrder.count > cacheLimit {
-            let evicted = cacheOrder.removeFirst()
-            cache.removeValue(forKey: evicted)
+        return pattern == scheme
+    }
+
+    private static func hostMatches(_ pattern: String, _ host: String) -> Bool {
+        if pattern == "*" { return true }
+        if pattern.hasPrefix("*.") {
+            let apex = String(pattern.dropFirst(2))
+            guard !apex.isEmpty, !apex.contains("*") else { return false }
+            return host == apex || host.hasSuffix("." + apex)
         }
-        return expression
+        guard !pattern.contains("*") else { return false }
+        return host == pattern
+    }
+
+    /// Chrome compares the path only. An empty URL path is `/`, and the port is not part of it.
+    private static func pathForMatch(_ url: URL) -> String {
+        let path = url.path
+        return path.isEmpty ? "/" : path
+    }
+
+    private static func pathMatches(_ pattern: String, _ path: String) -> Bool {
+        var regex = "^"
+        for character in pattern {
+            if character == "*" {
+                regex += ".*"
+            } else {
+                regex += NSRegularExpression.escapedPattern(for: String(character))
+            }
+        }
+        regex += "$"
+        guard let expression = try? NSRegularExpression(pattern: regex) else { return false }
+        let range = NSRange(path.startIndex..<path.endIndex, in: path)
+        return expression.firstMatch(in: path, options: [], range: range) != nil
     }
 }

@@ -80,7 +80,6 @@ struct BrowserCommands: Commands {
                 _ = FocusedBrowser.tabs?.reopenClosedTab()
             }
             .keyboardShortcut("t", modifiers: [.command, .shift])
-            .disabled(!(FocusedBrowser.tabs?.canReopenClosedTab ?? false))
 
             Button("New Window") {
                 openWindow(id: "browser")
@@ -194,7 +193,7 @@ struct BrowserCommands: Commands {
             Button("Zoom In") {
                 FocusedBrowser.tabs?.adjustZoom(0.1)
             }
-            .keyboardShortcut("+", modifiers: .command)
+            .keyboardShortcut("=", modifiers: .command)
 
             Button("Zoom Out") {
                 FocusedBrowser.tabs?.adjustZoom(-0.1)
@@ -259,6 +258,35 @@ enum BrowserKeyMonitor {
             if flags == [.command, .shift], key == "w" {
                 NSApp.keyWindow?.performClose(nil)
                 return nil
+            }
+
+            // ⌘⇧T → reopen. The menu item's enabled state is not observable, so a
+            // disabled command never receives the key after a tab is closed.
+            if flags == [.command, .shift], key == "t" {
+                if keyWindowHostsBrowserContent(), let tabs = FocusedBrowser.tabs {
+                    _ = tabs.reopenClosedTab()
+                    return nil
+                }
+                return event
+            }
+
+            // Zoom. ⌘+ is Shift+= on a US keyboard, and the menu shortcut does not
+            // fire while a page is first responder.
+            if keyWindowHostsBrowserContent(), let tabs = FocusedBrowser.tabs {
+                if flags == .command, key == "0" {
+                    tabs.resetZoom()
+                    return nil
+                }
+                if flags == .command, key == "-" {
+                    tabs.adjustZoom(-0.1)
+                    return nil
+                }
+                if (flags == .command && (key == "=" || key == "+"))
+                    || (flags == [.command, .shift] && (key == "=" || key == "+"))
+                {
+                    tabs.adjustZoom(0.1)
+                    return nil
+                }
             }
 
             // Ctrl+Tab / Ctrl+Shift+Tab — Chrome quick switch (exact modifiers only).

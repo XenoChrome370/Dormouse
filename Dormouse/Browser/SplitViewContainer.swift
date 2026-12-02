@@ -12,9 +12,7 @@ struct SplitViewContainer: View {
             if tabs.isSplitViewEnabled,
                let leftID = tabs.splitLeftID,
                let rightID = tabs.splitRightID,
-               leftID != rightID,
-               let left = tabs.webView(for: leftID),
-               let right = tabs.webView(for: rightID)
+               leftID != rightID
             {
                 GeometryReader { geo in
                     let ratio = min(0.72, max(0.28, tabs.splitRatio))
@@ -22,18 +20,18 @@ struct SplitViewContainer: View {
                     let leftWidth = max(160, (geo.size.width - dividerWidth) * ratio)
 
                     HStack(spacing: 0) {
-                        pane(webView: left, id: leftID, focused: tabs.activeTabID == leftID)
+                        pane(id: leftID, focused: tabs.activeTabID == leftID)
                             .frame(width: leftWidth)
                             .frame(maxHeight: .infinity)
 
                         splitDivider(totalWidth: geo.size.width)
 
-                        pane(webView: right, id: rightID, focused: tabs.activeTabID == rightID)
+                        pane(id: rightID, focused: tabs.activeTabID == rightID)
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
                 }
-            } else if let id = tabs.activeTabID, let webView = tabs.webView(for: id) {
-                WebViewHost(webView: webView)
+            } else if let id = tabs.activeTabID {
+                page(for: id)
                     .transaction { $0.animation = nil }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
@@ -43,18 +41,29 @@ struct SplitViewContainer: View {
         }
     }
 
-    private func pane(webView: WKWebView, id: UUID, focused: Bool) -> some View {
-        WebViewHost(webView: webView) {
-            tabs.focusPane(id)
-        }
-        .transaction { $0.animation = nil }
-        .overlay(alignment: .top) {
-            if focused {
-                Rectangle()
-                    .fill(Color.accentColor)
-                    .frame(height: 2)
-                    .allowsHitTesting(false)
+    private func pane(id: UUID, focused: Bool) -> some View {
+        page(for: id)
+            .transaction { $0.animation = nil }
+            .overlay(alignment: .top) {
+                if focused {
+                    Rectangle()
+                        .fill(Color.accentColor)
+                        .frame(height: 2)
+                        .allowsHitTesting(false)
+                }
             }
+    }
+
+    @ViewBuilder
+    private func page(for id: UUID) -> some View {
+        if tabs.tab(for: id)?.page == .history {
+            HistoryPanel(tabs: tabs, tabID: id)
+        } else if let webView = tabs.webView(for: id) {
+            WebViewHost(webView: webView) {
+                tabs.focusPane(id)
+            }
+        } else {
+            Color(nsColor: .windowBackgroundColor)
         }
     }
 

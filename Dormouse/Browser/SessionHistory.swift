@@ -232,18 +232,17 @@ final class SessionHistory: ObservableObject {
         """
     }
 
-    /// http(s) only. Drops fragments, credentials, and common click-tracking parameters.
+    /// http(s) only. Strips fragments, credentials, and common click-tracking parameters.
     static func normalize(_ url: URL) -> URL? {
         guard var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }
         let scheme = components.scheme?.lowercased() ?? ""
         guard scheme == "http" || scheme == "https" else { return nil }
-        if components.user != nil || components.password != nil { return nil }
+        components.user = nil
+        components.password = nil
         guard let host = components.host?.lowercased(), !host.isEmpty else { return nil }
         components.scheme = scheme
         components.host = host
         components.fragment = nil
-        components.user = nil
-        components.password = nil
         if components.path.isEmpty || components.path == "/" {
             components.path = ""
         }

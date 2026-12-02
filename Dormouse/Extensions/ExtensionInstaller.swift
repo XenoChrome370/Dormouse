@@ -80,12 +80,19 @@ enum ExtensionInstaller {
 
         let folderName = sanitizedID(name: manifest.name, version: manifest.version)
         let destination = userExtensionsDirectory.appendingPathComponent(folderName, isDirectory: true)
-        if fm.fileExists(atPath: destination.path) {
-            try fm.removeItem(at: destination)
-        }
+        // Copy beside the live folder, then swap. Deleting the destination first
+        // drops the installed extension when the copy fails halfway.
+        let swapName = ".\(folderName).\(UUID().uuidString)"
+        let swapSource = userExtensionsDirectory.appendingPathComponent(swapName, isDirectory: true)
         do {
-            try copyDirectory(from: packageRoot, to: destination)
+            try copyDirectory(from: packageRoot, to: swapSource)
+            if fm.fileExists(atPath: destination.path) {
+                _ = try fm.replaceItemAt(destination, withItemAt: swapSource)
+            } else {
+                try fm.moveItem(at: swapSource, to: destination)
+            }
         } catch {
+            try? fm.removeItem(at: swapSource)
             throw InstallError.copyFailed(error.localizedDescription)
         }
         return destination

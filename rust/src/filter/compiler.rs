@@ -9,11 +9,11 @@
 //! JSON is written straight into one buffer. The common EasyList shape
 //! (`||host^` plus a few options) never builds an intermediate rule object.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use super::parser::{
-    classify_line, has_positive_domain, map_resource_type, parse_line, FilterKind, LineClass,
-    ParsedFilter,
+    classify_line, parse_line, resolve_resource_types, selector_is_procedural, type_key, FilterKind,
+    LineClass, ParsedFilter, TypeKey, TRAILING_SEPARATOR,
 };
 
 /// Default WebKit-friendly rule budget (network + cosmetic css rules).
@@ -58,25 +58,24 @@ impl ContentRuleCompiler {
         (json, stats)
     }
 
-    /// One pass over `filter_text`: network JSON first, then cosmetic content
-    /// rules if budget remains, plus generic `##` CSS for document-start injection.
+    /// One pass over `filter_text`. Network rules are emitted as ordinary blocks,
+    /// then `@@` exceptions, then `$important` blocks, then cosmetic
+    /// `css-display-none`. `ignore-previous-rules` only clears earlier rules, so
+    /// an exception that appears before a block in the source must still be
+    /// written after it. Generic `##` CSS is only for selectors with no domain
+    /// and no `#@#` exception.
     pub fn compile_pair(&self, filter_text: &str) -> (String, String, CompileStats) {
         let mut stats = CompileStats::default();
-        let mut json = String::with_capacity(
-            filter_text
-                .len()
-                .min(self.budget.saturating_mul(160))
-                .max(2),
-        );
-        json.push('[');
-        let mut first = true;
+        let mut blocks = OutList::new();
+        let mut allows = OutList::new();
+        let mut importants = OutList::new();
 
         let mut generic: Vec<&str> = Vec::new();
         let mut seen_generic: HashSet<&str> = HashSet::new();
         // Byte spans of cosmetic lines, kept only while network rules still fit.
-        // A second walk emits them after every network rule so block rules stay
-        // ahead of `ignore-previous-rules` / cosmetic actions.
         let mut cosmetic_spans: Vec<(u32, u32)> = Vec::new();
+        // `#@#` exceptions. `None` means the selector must not be hidden anywhere.
+        let mut exceptions: HashMap<&str, Option<Vec<&str>>> = HashMap::new();
 
         let bytes = filter_text.as_bytes();
         let mut i = 0;
@@ -107,12 +106,19 @@ impl ContentRuleCompiler {
 
             match classify_line(line) {
                 LineClass::Cosmetic { domains, selector } => {
-                    if !has_positive_domain(domains) && seen_generic.insert(selector) {
+                    // Bare `##sel` only. `~host##sel` is a content rule, not global CSS.
+                    if domains.is_empty() && seen_generic.insert(selector) {
                         generic.push(selector);
                     }
                     if stats.network_rules < self.budget && end <= u32::MAX as usize {
                         cosmetic_spans.push((start as u32, (end - start) as u32));
+                    } else if stats.network_rules >= self.budget {
+                        stats.truncated = true;
                     }
+                    continue;
+                }
+                LineClass::CosmeticException { domains, selector } => {
+                    note_exception(&mut exceptions, domains, selector);
                     continue;
                 }
                 LineClass::Unsupported => {
@@ -128,7 +134,7 @@ impl ContentRuleCompiler {
                 continue;
             }
 
-            match write_simple_network(line, &mut json, &mut first) {
+            match write_simple_network(line, &mut blocks, &mut allows, &mut importants) {
                 SimpleWrite::Written => {
                     stats.network_rules += 1;
                     continue;
@@ -144,17 +150,23 @@ impl ContentRuleCompiler {
                 stats.skipped += 1;
                 continue;
             };
-            if parsed.kind == FilterKind::ElementHide {
+            if parsed.kind != FilterKind::NetworkBlock && parsed.kind != FilterKind::NetworkAllow {
                 stats.skipped += 1;
                 continue;
             }
-            if write_network_rule(&mut json, &mut first, &parsed) {
+            if write_network_rule(&mut blocks, &mut allows, &mut importants, &parsed) {
                 stats.network_rules += 1;
             } else {
                 stats.skipped += 1;
             }
         }
 
+        let generic: Vec<&str> = generic
+            .into_iter()
+            .filter(|sel| !exceptions.contains_key(sel))
+            .collect();
+
+        let mut cosmetics = OutList::new();
         if stats.network_rules < self.budget {
             for (span_start, span_len) in cosmetic_spans {
                 if stats.network_rules + stats.cosmetic_rules >= self.budget {
@@ -173,7 +185,7 @@ impl ContentRuleCompiler {
                 if parsed.kind != FilterKind::ElementHide {
                     continue;
                 }
-                if write_cosmetic_rule(&mut json, &mut first, &parsed) {
+                if write_cosmetic_rule(&mut cosmetics, &parsed, &exceptions) {
                     stats.cosmetic_rules += 1;
                 } else {
                     stats.skipped += 1;
@@ -181,6 +193,18 @@ impl ContentRuleCompiler {
             }
         }
 
+        let mut json = String::with_capacity(
+            filter_text
+                .len()
+                .min(self.budget.saturating_mul(160))
+                .max(2),
+        );
+        json.push('[');
+        let mut first = true;
+        append_list(&mut json, &mut first, &blocks);
+        append_list(&mut json, &mut first, &allows);
+        append_list(&mut json, &mut first, &importants);
+        append_list(&mut json, &mut first, &cosmetics);
         json.push(']');
         (json, build_generic_css(&generic), stats)
     }
@@ -212,8 +236,62 @@ enum SimpleWrite {
     NotSimple,
 }
 
+struct OutList {
+    buf: String,
+    first: bool,
+}
+
+impl OutList {
+    fn new() -> Self {
+        Self {
+            buf: String::new(),
+            first: true,
+        }
+    }
+
+    fn begin(&mut self) -> &mut String {
+        if !self.first {
+            self.buf.push(',');
+        }
+        self.first = false;
+        &mut self.buf
+    }
+}
+
+fn append_list(dst: &mut String, dst_first: &mut bool, src: &OutList) {
+    if src.buf.is_empty() {
+        return;
+    }
+    if !*dst_first {
+        dst.push(',');
+    }
+    *dst_first = false;
+    dst.push_str(&src.buf);
+}
+
+fn bucket<'a>(
+    allow: bool,
+    important: bool,
+    blocks: &'a mut OutList,
+    allows: &'a mut OutList,
+    importants: &'a mut OutList,
+) -> &'a mut OutList {
+    if allow {
+        allows
+    } else if important {
+        importants
+    } else {
+        blocks
+    }
+}
+
 /// `||host^` / `@@||host^$script,third-party` — the bulk of EasyList network rules.
-fn write_simple_network(line: &str, out: &mut String, first: &mut bool) -> SimpleWrite {
+fn write_simple_network(
+    line: &str,
+    blocks: &mut OutList,
+    allows: &mut OutList,
+    importants: &mut OutList,
+) -> SimpleWrite {
     let bytes = line.as_bytes();
     let mut i = 0;
     let mut allow = false;
@@ -236,7 +314,8 @@ fn write_simple_network(line: &str, out: &mut String, first: &mut bool) -> Simpl
         return SimpleWrite::NotSimple;
     }
     let host = &line[host_start..i];
-    if i < bytes.len() && bytes[i] == b'^' {
+    let trailing_sep = i < bytes.len() && bytes[i] == b'^';
+    if trailing_sep {
         i += 1;
     }
 
@@ -252,7 +331,12 @@ fn write_simple_network(line: &str, out: &mut String, first: &mut bool) -> Simpl
     };
 
     let mut third_party: Option<bool> = None;
-    let mut resources: Vec<&'static str> = Vec::new();
+    let mut positive: Vec<&'static str> = Vec::new();
+    let mut negated: Vec<&'static str> = Vec::new();
+    let mut saw_unmapped = false;
+    let mut important = false;
+    let mut match_case = false;
+    let mut cosmetic_only = false;
     if !options.is_empty() {
         for opt in options.split(',') {
             let opt = opt.trim();
@@ -267,21 +351,35 @@ fn write_simple_network(line: &str, out: &mut String, first: &mut bool) -> Simpl
             match key {
                 "third-party" | "3p" => third_party = Some(!inverted),
                 "first-party" | "1p" => third_party = Some(inverted),
-                "important" | "match-case" | "elemhide" | "generichide" | "genericblock"
-                | "badfilter" | "inline-script" | "inline-font" => {}
-                "csp" | "rewrite" | "removeparam" | "header" | "permissions" => {
-                    return SimpleWrite::Skipped;
-                }
-                other => match map_resource_type(other) {
-                    Some(wk) if !inverted => resources.push(wk),
-                    Some(_) => {}
-                    None => return SimpleWrite::NotSimple,
+                "important" => important = true,
+                "match-case" => match_case = true,
+                "elemhide" | "generichide" | "genericblock" | "badfilter" | "inline-script"
+                | "inline-font" => cosmetic_only = true,
+                other => match type_key(other) {
+                    Some(TypeKey::WebKit(wk)) if !inverted => positive.push(wk),
+                    Some(TypeKey::WebKit(wk)) => negated.push(wk),
+                    Some(TypeKey::Unmapped) => saw_unmapped = true,
+                    None => return SimpleWrite::Skipped,
                 },
             }
         }
     }
 
-    begin_rule(out, first);
+    let network = third_party.is_some()
+        || important
+        || match_case
+        || !positive.is_empty()
+        || !negated.is_empty()
+        || saw_unmapped;
+    if cosmetic_only && !network {
+        return SimpleWrite::Skipped;
+    }
+    let Some(resources) = resolve_resource_types(&positive, &negated, saw_unmapped) else {
+        return SimpleWrite::Skipped;
+    };
+
+    let list = bucket(allow, important, blocks, allows, importants);
+    let out = list.begin();
     // Regex `^https?://([a-zA-Z0-9-]+\.)*host` with dots escaped, then JSON-escaped.
     out.push_str("{\"trigger\":{\"url-filter\":\"^https?://([a-zA-Z0-9-]+\\\\.)*");
     for b in host.bytes() {
@@ -291,7 +389,11 @@ fn write_simple_network(line: &str, out: &mut String, first: &mut bool) -> Simpl
             out.push(b as char);
         }
     }
+    if trailing_sep {
+        out.push_str(TRAILING_SEPARATOR);
+    }
     out.push('"');
+    push_case(out, match_case);
     push_resource_types(out, &resources);
     push_load_type(out, third_party);
     let action = if allow {
@@ -305,20 +407,28 @@ fn write_simple_network(line: &str, out: &mut String, first: &mut bool) -> Simpl
     SimpleWrite::Written
 }
 
-fn write_network_rule(out: &mut String, first: &mut bool, f: &ParsedFilter<'_>) -> bool {
+fn write_network_rule(
+    blocks: &mut OutList,
+    allows: &mut OutList,
+    importants: &mut OutList,
+    f: &ParsedFilter<'_>,
+) -> bool {
     if f.url_pattern.is_empty() {
         return false;
     }
     let action = match f.kind {
         FilterKind::NetworkBlock => "block",
         FilterKind::NetworkAllow => "ignore-previous-rules",
-        FilterKind::ElementHide => return false,
+        FilterKind::ElementHide | FilterKind::ElementHideException => return false,
     };
+    let allow = f.kind == FilterKind::NetworkAllow;
 
-    begin_rule(out, first);
+    let list = bucket(allow, f.important, blocks, allows, importants);
+    let out = list.begin();
     out.push_str("{\"trigger\":{\"url-filter\":\"");
     push_json_escaped(out, &f.url_pattern);
     out.push('"');
+    push_case(out, f.match_case);
     push_resource_types(out, &f.resource_types);
     push_load_type(out, f.load_type_third_party);
     push_domains(out, "if-domain", &f.if_domain);
@@ -329,29 +439,81 @@ fn write_network_rule(out: &mut String, first: &mut bool, f: &ParsedFilter<'_>) 
     true
 }
 
-fn write_cosmetic_rule(out: &mut String, first: &mut bool, f: &ParsedFilter<'_>) -> bool {
+fn write_cosmetic_rule(
+    out: &mut OutList,
+    f: &ParsedFilter<'_>,
+    exceptions: &HashMap<&str, Option<Vec<&str>>>,
+) -> bool {
     let Some(selector) = f.selector else {
         return false;
     };
-    if selector.is_empty() {
+    if selector.is_empty() || selector_is_procedural(selector) {
         return false;
     }
 
-    begin_rule(out, first);
-    out.push_str("{\"trigger\":{\"url-filter\":\".*\"");
-    push_domains(out, "if-domain", &f.if_domain);
-    push_domains(out, "unless-domain", &f.unless_domain);
-    out.push_str("},\"action\":{\"type\":\"css-display-none\",\"selector\":\"");
-    push_json_escaped(out, selector);
-    out.push_str("\"}}");
+    let mut extra: &[&str] = &[];
+    if f.if_domain.is_empty() {
+        match exceptions.get(selector) {
+            Some(None) => return false,
+            Some(Some(domains)) => extra = domains.as_slice(),
+            None => {}
+        }
+    }
+
+    let buf = out.begin();
+    buf.push_str("{\"trigger\":{\"url-filter\":\".*\"");
+    push_domains(buf, "if-domain", &f.if_domain);
+    if extra.is_empty() {
+        push_domains(buf, "unless-domain", &f.unless_domain);
+    } else if f.unless_domain.is_empty() {
+        push_domains(buf, "unless-domain", extra);
+    } else {
+        let mut merged = f.unless_domain.clone();
+        merged.extend_from_slice(extra);
+        push_domains(buf, "unless-domain", &merged);
+    }
+    buf.push_str("},\"action\":{\"type\":\"css-display-none\",\"selector\":\"");
+    push_json_escaped(buf, selector);
+    buf.push_str("\"}}");
     true
 }
 
-fn begin_rule(out: &mut String, first: &mut bool) {
-    if !*first {
-        out.push(',');
+fn note_exception<'a>(
+    map: &mut HashMap<&'a str, Option<Vec<&'a str>>>,
+    domains: &'a str,
+    selector: &'a str,
+) {
+    if domains.is_empty() {
+        map.insert(selector, None);
+        return;
     }
-    *first = false;
+    if matches!(map.get(selector), Some(None)) {
+        return;
+    }
+    let mut hosts = Vec::new();
+    for d in domains.split(',') {
+        let d = d.trim();
+        if d.is_empty() || d.starts_with('~') {
+            continue;
+        }
+        hosts.push(d);
+    }
+    if hosts.is_empty() {
+        return;
+    }
+    match map.get_mut(selector) {
+        Some(Some(list)) => list.extend(hosts),
+        Some(None) => {}
+        None => {
+            map.insert(selector, Some(hosts));
+        }
+    }
+}
+
+fn push_case(out: &mut String, match_case: bool) {
+    if match_case {
+        out.push_str(",\"url-filter-is-case-sensitive\":true");
+    }
 }
 
 fn push_resource_types(out: &mut String, types: &[&str]) {
@@ -547,5 +709,95 @@ mod tests {
         );
         let v: Value = serde_json::from_str(&json).expect("json");
         assert_eq!(v.as_array().unwrap().len(), 10_000);
+    }
+
+    #[test]
+    fn exceptions_are_emitted_after_blocks() {
+        let (json, _, stats) = ContentRuleCompiler::default().compile_pair(
+            "@@||cdn.example.com^$script\n||cdn.example.com^\n",
+        );
+        assert_eq!(stats.network_rules, 2);
+        let v: Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(v[0]["action"]["type"], "block");
+        assert_eq!(v[1]["action"]["type"], "ignore-previous-rules");
+        let filter = v[0]["trigger"]["url-filter"].as_str().unwrap();
+        assert!(filter.ends_with("([^a-zA-Z0-9_.%-].*)?$"), "{filter}");
+    }
+
+    #[test]
+    fn important_blocks_follow_exceptions() {
+        let (json, _, _) = ContentRuleCompiler::default().compile_pair(
+            "||ads.example.com^$important\n@@||ads.example.com^$script\n",
+        );
+        let v: Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(v[0]["action"]["type"], "ignore-previous-rules");
+        assert_eq!(v[1]["action"]["type"], "block");
+    }
+
+    #[test]
+    fn generichide_is_not_a_network_whitelist() {
+        let (_, _, stats) =
+            ContentRuleCompiler::default().compile_pair("@@||google.com^$generichide\n");
+        assert_eq!(stats.network_rules, 0);
+
+        let (json, _, stats) = ContentRuleCompiler::default()
+            .compile_pair("||cdn.example.com^$script,generichide\n");
+        assert_eq!(stats.network_rules, 1);
+        let v: Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(v[0]["action"]["type"], "block");
+        assert_eq!(v[0]["trigger"]["resource-type"][0], "script");
+    }
+
+    #[test]
+    fn negated_script_does_not_match_every_type() {
+        let (json, _, stats) =
+            ContentRuleCompiler::default().compile_pair("||cdn.example.com^$~script\n");
+        assert_eq!(stats.network_rules, 1);
+        let v: Value = serde_json::from_str(&json).unwrap();
+        let types = v[0]["trigger"]["resource-type"].as_array().unwrap();
+        assert_eq!(types.len(), 8);
+        assert!(types.iter().all(|t| t != "script"));
+    }
+
+    #[test]
+    fn hide_exception_leaves_the_global_stylesheet() {
+        let (json, css, stats) = ContentRuleCompiler::default()
+            .compile_pair("##.adsbygoogle\nexample.com#@#.adsbygoogle\n");
+        assert!(!css.contains(".adsbygoogle"), "{css}");
+        assert_eq!(stats.cosmetic_rules, 1);
+        let v: Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(v[0]["action"]["type"], "css-display-none");
+        assert_eq!(v[0]["trigger"]["unless-domain"][0], "*example.com");
+    }
+
+    #[test]
+    fn negated_cosmetic_domain_is_not_global_css() {
+        let (json, css, _) =
+            ContentRuleCompiler::default().compile_pair("~github.com##.header\n");
+        assert!(!css.contains(".header"), "{css}");
+        let v: Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(v[0]["trigger"]["unless-domain"][0], "*github.com");
+        assert!(v[0]["trigger"].get("if-domain").is_none());
+    }
+
+    #[test]
+    fn procedural_selector_does_not_drop_its_neighbors() {
+        let (json, css, stats) = ContentRuleCompiler::default().compile_pair(
+            "##.keep-me\n##div:style(color: red)\n##.also-keep\n",
+        );
+        assert!(css.contains(".keep-me"), "{css}");
+        assert!(css.contains(".also-keep"), "{css}");
+        assert!(!css.contains(":style"), "{css}");
+        assert_eq!(stats.cosmetic_rules, 2);
+        let v: Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(v.as_array().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn unsafe_regex_and_unknown_options_are_skipped() {
+        let (_, _, stats) = ContentRuleCompiler::default().compile_pair(
+            "/foo|bar/\n||ads.example.com^\n||doubleclick.net^$denyallow=google.com\n",
+        );
+        assert_eq!(stats.network_rules, 1);
     }
 }

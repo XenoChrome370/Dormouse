@@ -10,9 +10,12 @@ final class ContentRuleStore: ObservableObject {
     static let shared = ContentRuleStore()
 
     static let listIdentifier = "app.dormouse.blocking"
+    /// Sample rules must not replace the full list in WebKit's store. A later
+    /// launch would otherwise treat that sample list as the compiled full rules.
+    static let sampleListIdentifier = "app.dormouse.blocking.sample"
 
     /// Bump when the compiler output changes so a stale WebKit cache is rebuilt.
-    private static let cacheVersion = "dormouse-rules-v1"
+    private static let cacheVersion = "dormouse-rules-v2"
 
     @Published private(set) var isReady = false
     @Published private(set) var lastError: String?
@@ -79,7 +82,7 @@ final class ContentRuleStore: ObservableObject {
                 try RustBridge.compileFilters(filterText)
             }.value
 
-            if let compiledList = try? await compileRuleList(json: compiled.json) {
+            if let compiledList = try? await compileRuleList(json: compiled.json, identifier: Self.listIdentifier) {
                 await Self.writeCache(digest: digest, css: compiled.css)
                 adopt(
                     list: compiledList,
@@ -92,7 +95,12 @@ final class ContentRuleStore: ObservableObject {
                 let fallback = try await Task.detached(priority: .userInitiated) {
                     try RustBridge.compileFilters(sample)
                 }.value
-                let compiledList = try await compileRuleList(json: fallback.json)
+                let compiledList = try await compileRuleList(
+                    json: fallback.json,
+                    identifier: Self.sampleListIdentifier
+                )
+                await Self.deleteRuleCache()
+                await removeRuleList(identifier: Self.listIdentifier)
                 adopt(
                     list: compiledList,
                     css: fallback.css,
@@ -141,14 +149,14 @@ final class ContentRuleStore: ObservableObject {
         }
     }
 
-    private func compileRuleList(json: String) async throws -> WKContentRuleList {
+    private func compileRuleList(json: String, identifier: String) async throws -> WKContentRuleList {
         try await withCheckedThrowingContinuation { continuation in
             guard let store else {
                 continuation.resume(throwing: ContentRuleError.storeUnavailable)
                 return
             }
             store.compileContentRuleList(
-                forIdentifier: Self.listIdentifier,
+                forIdentifier: identifier,
                 encodedContentRuleList: json
             ) { list, error in
                 if let error {
@@ -232,6 +240,29 @@ final class ContentRuleStore: ObservableObject {
                 return nil
             }
             return css
+        }.value
+    }
+
+    private func removeRuleList(identifier: String) async {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            guard let store else {
+                continuation.resume()
+                return
+            }
+            store.removeContentRuleList(forIdentifier: identifier) { _ in
+                continuation.resume()
+            }
+        }
+    }
+
+    /// Drop the on-disk hash so the next launch cannot pair full-list CSS with
+    /// whatever WebKit last stored for the main identifier.
+    private static func deleteRuleCache() async {
+        let dir = cacheDirectory()
+        await Task.detached(priority: .utility) {
+            let fm = FileManager.default
+            try? fm.removeItem(at: dir.appendingPathComponent("rules.sha256"))
+            try? fm.removeItem(at: dir.appendingPathComponent("cosmetic.css"))
         }.value
     }
 

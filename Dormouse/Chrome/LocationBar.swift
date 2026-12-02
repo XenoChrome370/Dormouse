@@ -42,7 +42,8 @@ struct LocationBar: View {
 
             ChromeIconButton(
                 systemName: tabs.activeTab?.isLoading == true ? "xmark" : "arrow.clockwise",
-                help: tabs.activeTab?.isLoading == true ? "Stop" : "Reload (⌘R)"
+                help: tabs.activeTab?.isLoading == true ? "Stop" : "Reload (⌘R)",
+                disabled: tabs.activeTab?.page == .history
             ) {
                 if tabs.activeTab?.isLoading == true {
                     tabs.stopLoading()
@@ -304,6 +305,9 @@ struct LocationBar: View {
             }
         } else if let current = highlightedSuggestion {
             highlightedSuggestion = current == 0 ? nil : current - 1
+        } else {
+            // Nothing is highlighted yet. Let the caret move instead of swallowing Up.
+            return .ignored
         }
         return .handled
     }

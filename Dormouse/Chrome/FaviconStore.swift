@@ -51,7 +51,10 @@ final class FaviconStore: ObservableObject {
     }
 
     /// Fetch only when this tab doesn't already have an icon (cache miss).
-    func noteFinished(tabID: UUID, url: URL, webView: WKWebView) {
+    /// Private tabs never write the shared host cache — a later normal tab would
+    /// otherwise show an icon fetched during private browsing.
+    func noteFinished(tabID: UUID, url: URL, webView: WKWebView, isPrivate: Bool) {
+        guard !isPrivate else { return }
         guard images[tabID] == nil, let host = Self.hostKey(url) else { return }
         hosts[tabID] = host
         jobs[tabID]?.cancel()

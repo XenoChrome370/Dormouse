@@ -26,6 +26,11 @@ final class LazyExtensionManager: ObservableObject {
         didSet {
             guard hostActivationGloballyEnabled != oldValue else { return }
             BrowserPreferences.shared.hostActivationGloballyEnabled = hostActivationGloballyEnabled
+            // The per-extension flag is a snapshot from launch. Tearing down the
+            // runtime is not enough: the next navigation would inject again.
+            for index in extensions.indices {
+                extensions[index].hostActivationEnabled = hostActivationGloballyEnabled
+            }
             for (id, runtime) in runtimes where id != activePopupExtensionID {
                 runtime.teardown()
                 runtimes.removeValue(forKey: id)
@@ -197,9 +202,10 @@ final class LazyExtensionManager: ObservableObject {
         return webView
     }
 
-    /// Command / shortcut trigger.
+    /// Command / shortcut trigger. Presents the popup sheet; the sheet activates
+    /// the web view when it appears.
     @discardableResult
-    func activateFromCommand(shortcut: String) -> WKWebView? {
+    func activateFromCommand(shortcut: String) -> Bool {
         let normalized = Self.normalizeShortcut(shortcut)
         guard let meta = extensions.first(where: { ext in
             guard ext.isEnabled else { return false }
@@ -208,9 +214,10 @@ final class LazyExtensionManager: ObservableObject {
                 return Self.normalizeShortcut(shortcut) == normalized
             }
         }) else {
-            return nil
+            return false
         }
-        return activateFromToolbar(extensionID: meta.id)
+        requestOpenPopup(extensionID: meta.id)
+        return true
     }
 
     /// Match a key event against registered extension commands.
@@ -218,7 +225,7 @@ final class LazyExtensionManager: ObservableObject {
     func handleKeyEvent(flags: NSEvent.ModifierFlags, key: String?) -> Bool {
         guard let key, !key.isEmpty else { return false }
         let chord = Self.chordDescription(flags: flags, key: key)
-        return activateFromCommand(shortcut: chord) != nil
+        return activateFromCommand(shortcut: chord)
     }
 
     /// True when any enabled extension is allowed to inject on navigation.
@@ -285,13 +292,10 @@ final class LazyExtensionManager: ObservableObject {
 
     func resourceURL(extensionID: String, path: String) -> URL? {
         guard let meta = extensions.first(where: { $0.id == extensionID }) else { return nil }
-        let cleaned = path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        let url = meta.directoryURL.appendingPathComponent(cleaned)
-        let standardized = url.standardizedFileURL
-        guard standardized.path.hasPrefix(meta.directoryURL.standardizedFileURL.path) else {
+        guard let url = ExtensionPath.fileURL(root: meta.directoryURL, relativePath: path) else {
             return nil
         }
-        return FileManager.default.fileExists(atPath: standardized.path) ? standardized : nil
+        return FileManager.default.fileExists(atPath: url.path) ? url : nil
     }
 
     // MARK: - Messaging / tabs (Chrome API)
@@ -349,7 +353,14 @@ final class LazyExtensionManager: ObservableObject {
             // Single-window shell — all tabs are current window.
         }
         if let url = queryInfo["url"] as? String {
-            snapshots = snapshots.filter { ($0["url"] as? String)?.contains(url) == true || HostMatcher.matches(pattern: url, url: ($0["url"] as? String) ?? "") }
+            snapshots = snapshots.filter {
+                HostMatcher.matches(pattern: url, url: ($0["url"] as? String) ?? "")
+            }
+        } else if let urls = queryInfo["url"] as? [String] {
+            snapshots = snapshots.filter { snap in
+                let value = (snap["url"] as? String) ?? ""
+                return urls.contains { HostMatcher.matches(pattern: $0, url: value) }
+            }
         }
         return snapshots
     }
@@ -401,11 +412,17 @@ final class LazyExtensionManager: ObservableObject {
         runtimes[extensionID]?.state ?? .dormant
     }
 
-    /// Ensure page webviews can call the extension bridge.
-    func installBridge(on controller: WKUserContentController) {
-        // Re-adding the same name throws — remove first.
-        controller.removeScriptMessageHandler(forName: ChromeAPIPolyfill.messageHandlerName)
-        controller.addScriptMessageHandler(bridge, contentWorld: .page, name: ChromeAPIPolyfill.messageHandlerName)
+    /// Content-script bridge. The page world is the site's own JavaScript, so the
+    /// handler lives in a per-extension `WKContentWorld` instead.
+    func installContentWorldBridge(on controller: WKUserContentController, extensionID: String) {
+        let world = Self.contentWorld(for: extensionID)
+        let name = ChromeAPIPolyfill.messageHandlerName
+        controller.removeScriptMessageHandler(forName: name, contentWorld: world)
+        controller.addScriptMessageHandler(bridge, contentWorld: world, name: name)
+    }
+
+    static func contentWorld(for extensionID: String) -> WKContentWorld {
+        WKContentWorld.world(name: "dormouse-extension-\(extensionID)")
     }
 
     func installSchemeHandler(on configuration: WKWebViewConfiguration) {

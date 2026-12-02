@@ -626,12 +626,14 @@ private struct ChromeTab: View {
         .help(tabHelp)
         .onTapGesture(perform: onSelect)
         .contextMenu {
-            Button("Reload", action: onReload)
-            if tab.url != nil {
-                Button("Copy Link", action: onCopyURL)
-                Button("Duplicate Tab", action: onDuplicate)
+            if tab.page == .web {
+                Button("Reload", action: onReload)
+                if tab.url != nil {
+                    Button("Copy Link", action: onCopyURL)
+                    Button("Duplicate Tab", action: onDuplicate)
+                }
+                Divider()
             }
-            Divider()
             Button("Close Tab", action: onClose)
             Button("Close Other Tabs", action: onCloseOthers)
             if compact {
@@ -643,6 +645,7 @@ private struct ChromeTab: View {
     }
 
     private var tabHelp: String {
+        if tab.page == .history { return "History" }
         if let host = tab.url?.host, !tab.title.isEmpty {
             return "\(tab.title) — \(host)"
         }
@@ -651,7 +654,12 @@ private struct ChromeTab: View {
 
     @ViewBuilder
     private var favicon: some View {
-        if let image = favicons.images[tab.id] {
+        if tab.page == .history {
+            Image(systemName: "clock")
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+                .frame(width: 16, height: 16)
+        } else if let image = favicons.images[tab.id] {
             Image(nsImage: image)
                 .resizable()
                 .interpolation(.medium)

@@ -1,11 +1,11 @@
 import SwiftUI
 
-/// Session history drawn in the page area. No extra WKWebView.
+/// Session history drawn as its own tab. No extra WKWebView.
 struct HistoryPanel: View {
     @ObservedObject var tabs: TabManager
     @ObservedObject private var history = SessionHistory.shared
     @ObservedObject private var preferences = BrowserPreferences.shared
-    var onDismiss: () -> Void
+    var tabID: UUID
 
     @State private var query = ""
     @FocusState private var searchFocused: Bool
@@ -29,8 +29,13 @@ struct HistoryPanel: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(Color(nsColor: .windowBackgroundColor))
-        .onAppear { searchFocused = true }
-        .onExitCommand(perform: onDismiss)
+        .onAppear {
+            guard tabs.activeTabID == tabID else { return }
+            searchFocused = true
+        }
+        .onChange(of: searchFocused) { _, isFocused in
+            if isFocused { tabs.focusPane(tabID) }
+        }
     }
 
     private var header: some View {
@@ -48,7 +53,6 @@ struct HistoryPanel: View {
                     history.clear()
                 }
                 .disabled(history.entries.isEmpty)
-                Button("Done", action: onDismiss)
             }
             TextField("Search history", text: $query)
                 .textFieldStyle(.roundedBorder)
@@ -134,7 +138,7 @@ struct HistoryPanel: View {
     }
 
     private func open(_ entry: HistoryEntry) {
-        tabs.navigateActive(to: entry.url.absoluteString)
-        onDismiss()
+        tabs.focusPane(tabID)
+        tabs.newTab(url: entry.url, focusOmnibox: false)
     }
 }

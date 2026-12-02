@@ -37,9 +37,10 @@ final class ExtensionStorage {
             return out
         }
         if let defaults = keys as? [String: Any] {
-            var out = defaults
-            for (key, value) in store {
-                out[key] = value
+            var out: [String: Any] = [:]
+            out.reserveCapacity(defaults.count)
+            for (key, defaultValue) in defaults {
+                out[key] = store[key] ?? defaultValue
             }
             return out
         }
