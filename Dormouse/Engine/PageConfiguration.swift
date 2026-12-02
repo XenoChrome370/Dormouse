@@ -3,10 +3,11 @@ import WebKit
 
 /// WebKit configuration for every browsing context.
 ///
-/// Paint as soon as bytes arrive, and fully suspend a page that is not in a
-/// window. Suspension pauses script and layout so WebKit can drop that page's
-/// compositor. A page that is playing media or still loading is not idle, so
-/// it keeps running. The user agent stays the system WebKit string.
+/// Paint as soon as bytes arrive. A page that is not in a window is throttled,
+/// not suspended: switching back does not thaw a frozen process or rebuild the
+/// layer tree, and the view stays out of the hierarchy so it does not keep a
+/// second framebuffer. Playing media and in-flight loads are not idle, so they
+/// keep running. The user agent stays the system WebKit string.
 enum PageConfiguration {
     /// One ephemeral store shared by private tabs so cookies work across those
     /// tabs without touching the default store.
@@ -31,7 +32,7 @@ enum PageConfiguration {
         config.suppressesIncrementalRendering = false
         config.preferences.isElementFullscreenEnabled = true
         config.preferences.javaScriptCanOpenWindowsAutomatically = true
-        config.preferences.inactiveSchedulingPolicy = .suspend
+        config.preferences.inactiveSchedulingPolicy = .throttle
         config.defaultWebpagePreferences.allowsContentJavaScript = true
     }
 

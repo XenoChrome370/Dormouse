@@ -3,8 +3,8 @@ import WebKit
 
 /// New-tab page. Marks ship as PNGs under `Resources/StartPage`. Favorite icons
 /// are copied next to the HTML so the document stays small. The file is rewritten
-/// only when the search engine, favorites, or recent pages change.
-@MainActor
+/// only when the search engine or favorites change. Recent pages are injected
+/// when the document loads and are not written to the cache.
 enum StartPage {
     /// Cmd-click and middle-click. The rest of the message is a query or URL.
     static let newTabPrefix = "__dormouse_tab__"
@@ -16,32 +16,29 @@ enum StartPage {
     private static let recentLimit = 5
 
     /// Install the start page into `webView` (file URL + relative images).
+    @MainActor
     static func load(into webView: WKWebView, searchEngineName: String, isPrivate: Bool) {
         let file = prepare(searchEngineName: searchEngineName, isPrivate: isPrivate)
+        installPageScripts(on: webView, isPrivate: isPrivate)
         webView.loadFileURL(file, allowingReadAccessTo: directory)
     }
 
-    /// Write `normal.html` or `private.html` if favorites, history, or the engine changed.
+    /// Write `normal.html` or `private.html` when favorites or the engine change.
+    @MainActor
     @discardableResult
     static func prepare(searchEngineName: String, isPrivate: Bool) -> URL {
-        let model = collect(isPrivate: isPrivate)
+        let favorites = collectFavorites()
         let filename = isPrivate ? "private.html" : "normal.html"
         let file = workingDirectory.appendingPathComponent(filename)
-        let stamp = pageStamp(
-            engine: searchEngineName,
-            isPrivate: isPrivate,
-            favorites: model.favorites,
-            recents: model.recents
-        )
+        let stamp = pageStamp(engine: searchEngineName, isPrivate: isPrivate, favorites: favorites)
         if stamps[filename] == stamp, FileManager.default.fileExists(atPath: file.path) {
             return file
         }
-        let staged = stageIcons(model.favorites)
+        let staged = stageIcons(favorites)
         let html = render(
             engine: searchEngineName,
             isPrivate: isPrivate,
-            favorites: model.favorites,
-            recents: model.recents,
+            favorites: favorites,
             stagedIcons: staged
         )
         do {
@@ -51,6 +48,20 @@ enum StartPage {
             stamps[filename] = nil
         }
         return file
+    }
+
+    /// The status script, plus a document-end fill for Recent.
+    /// Replaces any previous fill so a second visit doesn't stack scripts.
+    /// Recent titles stay in the web view, not in the HTML file.
+    @MainActor
+    static func installPageScripts(on webView: WKWebView, isPrivate: Bool) {
+        let controller = webView.configuration.userContentController
+        controller.removeAllUserScripts()
+        controller.addUserScript(PageBridge.statusScript)
+        guard !isPrivate, let source = recentsScriptSource() else { return }
+        controller.addUserScript(
+            WKUserScript(source: source, injectionTime: .atDocumentEnd, forMainFrameOnly: true)
+        )
     }
 
     nonisolated static func isResourceURL(_ url: URL) -> Bool {
@@ -156,13 +167,12 @@ enum StartPage {
         var stamp: String
     }
 
-    private static func collect(isPrivate: Bool) -> (favorites: [PageLink], recents: [PageLink]) {
+    @MainActor
+    private static func collectFavorites() -> [PageLink] {
         var favorites: [PageLink] = []
-        var seen = Set<String>()
         for pin in BrowserPreferences.shared.pinnedShortcuts.prefix(favoriteLimit) {
             guard let url = URL(string: pin.url) else { continue }
             let host = url.host ?? ""
-            seen.insert(pin.url)
             let source = BookmarkIcons.shared.iconFile(for: url)
             favorites.append(
                 PageLink(
@@ -178,56 +188,76 @@ enum StartPage {
                 )
             )
         }
-
-        var recents: [PageLink] = []
-        // Private tabs are not in the visit log, and the private page does not list it.
-        if !isPrivate {
-            for entry in SessionHistory.shared.entries {
-                if recents.count == recentLimit { break }
-                let key = entry.url.absoluteString
-                if seen.contains(key) { continue }
-                let title = siteTitle(entry.title, host: entry.host, fallback: key)
-                let shown = displayHost(entry.host)
-                let detail = title.compare(shown, options: .caseInsensitive) == .orderedSame ? "" : shown
-                recents.append(
-                    PageLink(
-                        url: key,
-                        title: title,
-                        detail: detail,
-                        letter: monogramLetter(entry.host),
-                        color: monogramHex(entry.host),
-                        when: entry.lastVisited.formatted(date: .omitted, time: .shortened),
-                        iconName: nil,
-                        iconSource: nil,
-                        stamp: ""
-                    )
-                )
-            }
-        }
-        return (favorites, recents)
+        return favorites
     }
 
-    private static func pageStamp(
-        engine: String,
-        isPrivate: Bool,
-        favorites: [PageLink],
-        recents: [PageLink]
-    ) -> String {
+    /// This launch only, skipping sites already shown as favorites. Not stored.
+    @MainActor
+    private static func collectRecents() -> [PageLink] {
+        let pinned = Set(BrowserPreferences.shared.pinnedShortcuts.map(\.url))
+        var recents: [PageLink] = []
+        for entry in SessionHistory.shared.entries {
+            if recents.count == recentLimit { break }
+            let key = entry.url.absoluteString
+            if pinned.contains(key) { continue }
+            let title = siteTitle(entry.title, host: entry.host, fallback: key)
+            let shown = displayHost(entry.host)
+            let detail = title.compare(shown, options: .caseInsensitive) == .orderedSame ? "" : shown
+            recents.append(
+                PageLink(
+                    url: key,
+                    title: title,
+                    detail: detail,
+                    letter: monogramLetter(entry.host),
+                    color: monogramHex(entry.host),
+                    when: entry.lastVisited.formatted(date: .omitted, time: .shortened),
+                    iconName: nil,
+                    iconSource: nil,
+                    stamp: ""
+                )
+            )
+        }
+        return recents
+    }
+
+    private static func pageStamp(engine: String, isPrivate: Bool, favorites: [PageLink]) -> String {
         var parts = [engine, isPrivate ? "p" : "n"]
         for link in favorites {
             parts.append("f|\(link.url)|\(link.title)|\(link.stamp)")
         }
-        for link in recents {
-            parts.append("r|\(link.url)|\(link.title)|\(link.detail)|\(link.when)")
-        }
         return parts.joined(separator: "\n")
+    }
+
+    /// Runs at document end. No-ops on any page that isn't the new tab.
+    @MainActor
+    private static func recentsScriptSource() -> String? {
+        let html = recentsHTML(collectRecents())
+        guard !html.isEmpty, let literal = jsStringLiteral(html) else { return nil }
+        return """
+        (function(){
+          var slot = document.getElementById("recents");
+          if (!slot || slot.childElementCount) return;
+          slot.innerHTML = \(literal);
+          slot.hidden = false;
+        })();
+        """
+    }
+
+    /// A JavaScript string literal. JSON quoting keeps titles from breaking out of the script.
+    private static func jsStringLiteral(_ value: String) -> String? {
+        guard let data = try? JSONEncoder().encode(value),
+              var literal = String(data: data, encoding: .utf8)
+        else { return nil }
+        literal = literal
+            .replacingOccurrences(of: "\u{2028}", with: "\\u2028")
+            .replacingOccurrences(of: "\u{2029}", with: "\\u2029")
+        return literal
     }
 
     private static func render(
         engine: String,
         isPrivate: Bool,
         favorites: [PageLink],
-        recents: [PageLink],
         stagedIcons: Set<String>
     ) -> String {
         template
@@ -236,7 +266,6 @@ enum StartPage {
             .replacingOccurrences(of: "{{COLOR_SCHEME}}", with: isPrivate ? "dark" : "light dark")
             .replacingOccurrences(of: "{{BODY_CLASS}}", with: isPrivate ? "private" : "")
             .replacingOccurrences(of: "{{FAVORITES}}", with: favoritesHTML(favorites, staged: stagedIcons))
-            .replacingOccurrences(of: "{{RECENTS}}", with: recentsHTML(recents))
     }
 
     private static func favoritesHTML(_ links: [PageLink], staged: Set<String>) -> String {
@@ -276,6 +305,7 @@ enum StartPage {
             .replacingOccurrences(of: "<", with: "&lt;")
             .replacingOccurrences(of: ">", with: "&gt;")
             .replacingOccurrences(of: "\"", with: "&quot;")
+            .replacingOccurrences(of: "{", with: "&#123;")
     }
 
     private static func siteTitle(_ raw: String, host: String, fallback: String) -> String {
@@ -364,7 +394,7 @@ enum StartPage {
 
     private static let template = ##"""
 <!DOCTYPE html>
-<html lang="en" translate="no">
+<html lang="en" translate="no" class="{{BODY_CLASS}}">
 <head>
 <meta charset="utf-8">
 <meta name="color-scheme" content="{{COLOR_SCHEME}}">
@@ -417,13 +447,14 @@ enum StartPage {
 
   * { box-sizing: border-box; }
 
-  html, body {
+  html {
     min-height: 100%;
-    margin: 0;
     background: var(--bg);
   }
 
   body {
+    min-height: 100vh;
+    margin: 0;
     color: var(--fg);
     background:
       radial-gradient(880px 420px at 50% -40px, var(--glow), transparent 70%),
@@ -432,7 +463,8 @@ enum StartPage {
     -webkit-font-smoothing: antialiased;
   }
 
-  body.private {
+  /* On <html> so the canvas behind the page matches, including overscroll. */
+  html.private {
     color-scheme: dark;
     --bg: #1c1c1e;
     --glow: rgba(126, 224, 219, 0.12);
@@ -515,8 +547,8 @@ enum StartPage {
     .mark.light { display: block; }
   }
 
-  body.private .mark.dark { display: block; }
-  body.private .mark.light { display: none; }
+  html.private .mark.dark { display: block; }
+  html.private .mark.light { display: none; }
 
   h1 {
     margin: 10px 0 0;
@@ -538,7 +570,7 @@ enum StartPage {
     letter-spacing: -0.011em;
   }
 
-  body.private .meta { display: flex; }
+  html.private .meta { display: flex; }
 
   .pill {
     display: inline-flex;
@@ -641,7 +673,7 @@ enum StartPage {
     margin-top: 30px;
   }
 
-  .below:empty { display: none; }
+  .below:not(:has(> :not([hidden]))) { display: none; }
 
   h2 {
     margin: 0 6px 8px;
@@ -706,8 +738,9 @@ enum StartPage {
     width: 42px;
     height: 42px;
     border-radius: 12px;
-    border: 1px solid var(--tile-stroke);
-    background: var(--card);
+    border: 1px solid rgba(0, 0, 0, 0.08);
+    /* Light plate in both appearances so a black favicon stays visible. */
+    background: #fff;
     display: flex;
     align-items: center;
     justify-content: center;
@@ -717,8 +750,8 @@ enum StartPage {
   }
 
   .glyph img {
-    width: 22px;
-    height: 22px;
+    width: 26px;
+    height: 26px;
     object-fit: contain;
     pointer-events: none;
     -webkit-user-drag: none;
@@ -823,7 +856,7 @@ enum StartPage {
   }
 </style>
 </head>
-<body class="{{BODY_CLASS}}">
+<body>
 <main>
   <div class="column">
     <header class="hero">
@@ -837,7 +870,7 @@ enum StartPage {
         <span>Not saved to history</span>
       </p>
     </header>
-    <form id="go" role="search">
+    <form id="go" role="search" aria-label="Search">
       <label class="field">
         <svg class="glass" viewBox="0 0 16 16" aria-hidden="true">
           <circle cx="7" cy="7" r="4.25" fill="none" stroke="currentColor" stroke-width="1.6"/>
@@ -847,7 +880,7 @@ enum StartPage {
         <span class="engine" aria-hidden="true">{{ENGINE}}</span>
       </label>
     </form>
-    <div class="below">{{FAVORITES}}{{RECENTS}}</div>
+    <div class="below">{{FAVORITES}}<div id="recents" hidden></div></div>
   </div>
 </main>
 <script>

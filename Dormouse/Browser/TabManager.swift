@@ -722,10 +722,13 @@ final class TabManager: ObservableObject {
         // written into the file since the last load.
         if replace, let url = webView.url, StartPage.isResourceURL(url) {
             let file = StartPage.prepare(searchEngineName: engine, isPrivate: isPrivate)
+            StartPage.installPageScripts(on: webView, isPrivate: isPrivate)
             if url.lastPathComponent == file.lastPathComponent {
                 webView.reloadFromOrigin()
                 return
             }
+            webView.loadFileURL(file, allowingReadAccessTo: StartPage.directory)
+            return
         }
         StartPage.load(into: webView, searchEngineName: engine, isPrivate: isPrivate)
     }

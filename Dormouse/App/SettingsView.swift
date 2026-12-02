@@ -624,13 +624,13 @@ private struct PerformanceSettingsPane: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 22) {
             SettingsSection(
-                title: "Lazy loading",
-                footer: "Opening a tab brings the page back, including scroll position for the last couple you left. Split view keeps both pages."
+                title: "Background tabs",
+                footer: "Tabs stay loaded, so switching back does not reload the page. Split view keeps both pages. Unloading is optional and leaves audio, video, and fullscreen alone."
             ) {
                 SettingsControlRow(
                     systemName: "memorychip",
                     title: "Unload background tabs",
-                    subtitle: "Only the tab you just left stays loaded, and only for a moment. Every other background tab drops its page and compositor. Audio, video, and fullscreen keep playing."
+                    subtitle: "Off by default. When on, only the tab you just left stays loaded, and only for a moment. Every other background tab drops its page."
                 ) {
                     Toggle("Unload background tabs", isOn: $prefs.lazyLoadBackgroundTabs)
                         .toggleStyle(.switch)
@@ -879,7 +879,7 @@ private struct AboutSettingsPane: View {
             }
 
             SettingsSection(title: "Browser") {
-                FactRow(title: "Loading", value: "Idle background tabs unload", showsDivider: true)
+                FactRow(title: "Loading", value: "Background tabs stay loaded", showsDivider: true)
                 FactRow(title: "Engine", value: "WKWebView", showsDivider: true)
                 FactRow(title: "Ad blocking", value: "WebKit content rules", showsDivider: false)
             }

@@ -69,6 +69,8 @@ final class BrowserPreferences: ObservableObject {
         static let searchEngine = "dormouse.searchEngine"
         static let useVerticalTabs = "dormouse.useVerticalTabs"
         static let lazyLoadBackgroundTabs = "dormouse.lazyLoadBackgroundTabs"
+        /// One-time flip. Older builds stored the unload switch as on.
+        static let keepBackgroundTabs = "dormouse.keepBackgroundTabs"
         static let blockAds = "dormouse.blockAds"
         static let pinnedShortcuts = "dormouse.pinnedShortcuts"
     }
@@ -81,7 +83,8 @@ final class BrowserPreferences: ObservableObject {
         didSet { UserDefaults.standard.set(useVerticalTabs, forKey: Keys.useVerticalTabs) }
     }
 
-    /// Release WKWebViews for tabs that stay in the background. Default on.
+    /// Release WKWebViews for tabs that stay in the background. Default off,
+    /// so switching tabs does not reload the page.
     @Published var lazyLoadBackgroundTabs: Bool {
         didSet {
             guard lazyLoadBackgroundTabs != oldValue else { return }
@@ -117,9 +120,14 @@ final class BrowserPreferences: ObservableObject {
             defaults.set(SearchEngine.google.rawValue, forKey: Keys.searchEngine)
         }
         useVerticalTabs = defaults.bool(forKey: Keys.useVerticalTabs)
+        // Keep background pages resident. The previous default discarded them.
+        if defaults.object(forKey: Keys.keepBackgroundTabs) == nil {
+            defaults.set(false, forKey: Keys.lazyLoadBackgroundTabs)
+            defaults.set(true, forKey: Keys.keepBackgroundTabs)
+        }
         if defaults.object(forKey: Keys.lazyLoadBackgroundTabs) == nil {
-            lazyLoadBackgroundTabs = true
-            defaults.set(true, forKey: Keys.lazyLoadBackgroundTabs)
+            lazyLoadBackgroundTabs = false
+            defaults.set(false, forKey: Keys.lazyLoadBackgroundTabs)
         } else {
             lazyLoadBackgroundTabs = defaults.bool(forKey: Keys.lazyLoadBackgroundTabs)
         }
