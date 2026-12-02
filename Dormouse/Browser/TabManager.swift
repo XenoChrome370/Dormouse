@@ -1208,6 +1208,11 @@ final class WebViewNavigator: NSObject, WKNavigationDelegate, WKUIDelegate {
         } else if pageTitle != "Page unavailable" {
             FaviconStore.shared.remove(tabID: tabID)
             tabManager?.pushStartPageShortcuts(to: webView, tabID: tabID, force: true)
+            // The new-tab load commits after the field exists and steals first responder.
+            // Put typing back in the address field.
+            if tabManager?.activeTabID == tabID {
+                NotificationCenter.default.post(name: .dormouseFocusLocationBar, object: tabManager)
+            }
         }
     }
 

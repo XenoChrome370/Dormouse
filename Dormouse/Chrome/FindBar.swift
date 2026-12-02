@@ -1,7 +1,7 @@
 import SwiftUI
 import WebKit
 
-/// Lightweight Chrome-style find-in-page strip.
+/// Find-in-page strip. Flat fill, no blur, so it stays cheap over the page.
 struct FindBar: View {
     @ObservedObject var tabs: TabManager
     @Binding var isPresented: Bool
@@ -54,15 +54,15 @@ struct FindBar: View {
             }
         }
         .padding(.horizontal, 10)
-        .padding(.vertical, 6)
-        .frame(maxWidth: 380)
+        .padding(.vertical, 4)
+        .frame(maxWidth: 360)
         .background(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
                 .fill(ChromeTheme.findBarBackground)
-                .shadow(color: Color.black.opacity(0.16), radius: 12, y: 4)
+                .shadow(color: Color.black.opacity(0.12), radius: 8, y: 2)
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
                 .strokeBorder(Color.primary.opacity(0.1), lineWidth: 1)
         )
         .onAppear {

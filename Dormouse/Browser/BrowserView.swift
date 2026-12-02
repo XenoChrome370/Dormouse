@@ -25,43 +25,82 @@ private struct BrowserChrome: View {
     @ObservedObject var tabs: TabManager
     @ObservedObject var extensions: LazyExtensionManager
     @ObservedObject var contentRules: ContentRuleStore
+    @StateObject private var omnibox = OmniboxPresenter()
     @State private var showFindBar = false
     @State private var chromeInsets = WindowChromeInsets()
+    @State private var omniboxFrame: CGRect = .zero
+    @State private var openPopupID: String?
 
     private var isPrivateChrome: Bool {
         tabs.activeTab?.isPrivate == true
     }
 
+    private var palette: ChromePalette {
+        ChromePalette.resolve(isPrivate: isPrivateChrome)
+    }
+
     var body: some View {
-        Group {
+        VStack(spacing: 0) {
             if tabs.useVerticalTabs {
-                HStack(spacing: 0) {
+                verticalToolbar
+                    .modifier(PrivateColorScheme(enabled: isPrivateChrome))
+            } else {
+                TabBar(
+                    tabs: tabs,
+                    extensions: extensions,
+                    omnibox: omnibox,
+                    placement: .top,
+                    palette: palette,
+                    rulesReady: contentRules.isReady,
+                    rulesHelp: contentRules.lastError ?? "Compiling content rules…",
+                    leadingInset: chromeInsets.leading,
+                    buttonCenter: chromeInsets.buttonCenter,
+                    onOpenExtension: { openPopupID = $0 }
+                )
+                .modifier(PrivateColorScheme(enabled: isPrivateChrome))
+            }
+            HStack(spacing: 0) {
+                if tabs.useVerticalTabs {
                     TabBar(
                         tabs: tabs,
                         extensions: extensions,
+                        omnibox: omnibox,
+                        placement: .sidebar,
+                        palette: palette,
                         rulesReady: contentRules.isReady,
                         rulesHelp: contentRules.lastError ?? "Compiling content rules…",
-                        leadingInset: 0,
-                        topInset: chromeInsets.top
+                        onOpenExtension: { openPopupID = $0 }
                     )
-                    pageColumn
+                    .modifier(PrivateColorScheme(enabled: isPrivateChrome))
                 }
-            } else {
-                VStack(spacing: 0) {
-                    TabBar(
-                        tabs: tabs,
-                        extensions: extensions,
-                        rulesReady: true,
-                        leadingInset: chromeInsets.leading,
-                        topInset: 0
-                    )
-                    pageColumn
-                }
+                pageColumn
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .background(chromeBackground.animation(.easeOut(duration: 0.18), value: isPrivateChrome))
-        .background(WindowChromeController(insets: $chromeInsets, title: windowTitle))
+        .background(palette.bar)
+        .background(WindowChromeController(insets: $chromeInsets, title: windowTitle, isPrivate: isPrivateChrome))
+        .coordinateSpace(name: "browserChrome")
+        .onPreferenceChange(OmniboxFieldFrameKey.self) { frame in
+            guard !sameFrame(frame, omniboxFrame) else { return }
+            omniboxFrame = frame
+        }
+        .overlay(alignment: .topLeading) {
+            suggestionOverlay
+        }
         .ignoresSafeArea(edges: .top)
+        .sheet(item: Binding(
+            get: { openPopupID.map(ExtensionSheetItem.init(id:)) },
+            set: { openPopupID = $0?.id }
+        )) { item in
+            ExtensionPopupView(manager: extensions, extensionID: item.id)
+                .id(item.id)
+                .frame(width: 360, height: 480)
+        }
+        .onChange(of: extensions.pendingPopupExtensionID) { _, newID in
+            guard let newID else { return }
+            openPopupID = newID
+            extensions.pendingPopupExtensionID = nil
+        }
         .onReceive(NotificationCenter.default.publisher(for: .dormouseToggleFindBar)) { note in
             if let manager = note.object as? TabManager, manager !== tabs { return }
             if note.object == nil, FocusedBrowser.tabs !== tabs { return }
@@ -86,54 +125,95 @@ private struct BrowserChrome: View {
         return isPrivateChrome ? "\(base) — Private" : base
     }
 
+    private var controlPad: CGFloat {
+        let center = min(34, max(12, chromeInsets.buttonCenter))
+        return max(4, center - 16)
+    }
+
+    /// Sidebar layout keeps a single address field above the page. Tabs live beside it.
+    private var verticalToolbar: some View {
+        HStack(spacing: 2) {
+            WindowDragArea()
+                .frame(width: max(chromeInsets.leading, 4))
+            LocationBar(
+                tabs: tabs,
+                presenter: omnibox,
+                style: .standalone,
+                palette: palette
+            )
+            ToolbarTrailingActions(
+                tabs: tabs,
+                extensions: extensions,
+                palette: palette,
+                onOpenExtension: { openPopupID = $0 }
+            )
+            .padding(.trailing, 6)
+        }
+        .padding(.top, controlPad)
+        .padding(.bottom, 6)
+        .frame(height: controlPad + 32 + 6)
+        .background(palette.bar)
+        .overlay(alignment: .bottom) {
+            ChromeHairline(progress: tabs, color: palette.separator)
+        }
+    }
+
     private var pageColumn: some View {
-        VStack(spacing: 0) {
-            toolbar
-            NavigationProgressBar(tabs: tabs)
-            SplitViewContainer(tabs: tabs)
-        }
-        .overlay(alignment: .topTrailing) {
-            if showFindBar {
-                FindBar(tabs: tabs, isPresented: $showFindBar)
-                    .padding(8)
-                    .transition(.move(edge: .top).combined(with: .opacity))
-            }
-        }
-        .overlay(alignment: .bottomLeading) {
-            StatusBubble(model: tabs.status)
-        }
-        .animation(.easeOut(duration: 0.16), value: showFindBar)
-    }
-
-    /// Chrome layout: nav + omnibox left/center, extensions/window actions on the right.
-    private var toolbar: some View {
-        HStack(spacing: 6) {
-            LocationBar(tabs: tabs)
-            if !tabs.useVerticalTabs {
-                if !contentRules.isReady {
-                    ProgressView()
-                        .controlSize(.small)
-                        .help(contentRules.lastError ?? "Compiling content rules…")
+        SplitViewContainer(tabs: tabs)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .overlay(alignment: .topTrailing) {
+                if showFindBar {
+                    FindBar(tabs: tabs, isPresented: $showFindBar)
+                        .padding(.top, 8)
+                        .padding(.trailing, 8)
+                        .transition(.opacity)
                 }
-                ToolbarTrailingActions(tabs: tabs, extensions: extensions)
             }
-        }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 5)
-        .background(chromeBackground)
+            .overlay(alignment: .bottomLeading) {
+                StatusBubble(model: tabs.status)
+            }
+            .animation(.easeOut(duration: 0.12), value: showFindBar)
     }
 
-    private var chromeBackground: Color {
-        if isPrivateChrome {
-            return ChromeTheme.privateChromeBackground
+    @ViewBuilder
+    private var suggestionOverlay: some View {
+        if omnibox.isOpen, omniboxFrame.width > 40, omniboxFrame.height > 8 {
+            OmniboxSuggestionPanel(presenter: omnibox, palette: palette)
+                .frame(width: min(omniboxFrame.width, 560))
+                .fixedSize(horizontal: false, vertical: true)
+                .offset(x: omniboxFrame.minX, y: omniboxFrame.maxY + 6)
+                .zIndex(8)
+                .transaction { $0.animation = nil }
         }
-        return Color(nsColor: .windowBackgroundColor)
+    }
+
+    private func sameFrame(_ lhs: CGRect, _ rhs: CGRect) -> Bool {
+        abs(lhs.minX - rhs.minX) < 0.5
+            && abs(lhs.minY - rhs.minY) < 0.5
+            && abs(lhs.width - rhs.width) < 0.5
+            && abs(lhs.height - rhs.height) < 0.5
+    }
+}
+
+/// Darkens only the chrome in a private tab. The page keeps the system appearance,
+/// so sites are not forced into dark mode.
+private struct PrivateColorScheme: ViewModifier {
+    var enabled: Bool
+
+    func body(content: Content) -> some View {
+        if enabled {
+            content.environment(\.colorScheme, .dark)
+        } else {
+            content
+        }
     }
 }
 
 struct WindowChromeInsets: Equatable {
-    var leading: CGFloat = 8
+    var leading: CGFloat = 76
     var top: CGFloat = 0
+    /// Distance from the top of the window to the center of the traffic lights.
+    var buttonCenter: CGFloat = 16
 }
 
 /// Pulls the page up into the title bar, reports how far the traffic lights
@@ -141,6 +221,7 @@ struct WindowChromeInsets: Equatable {
 struct WindowChromeController: NSViewRepresentable {
     @Binding var insets: WindowChromeInsets
     let title: String
+    var isPrivate: Bool
 
     func makeNSView(context: Context) -> ChromeProbe {
         ChromeProbe()
@@ -148,22 +229,28 @@ struct WindowChromeController: NSViewRepresentable {
 
     func updateNSView(_ view: ChromeProbe, context: Context) {
         view.title = title
+        view.isPrivate = isPrivate
         view.onInsets = { next in
             if next != insets { insets = next }
         }
         view.pushTitle()
+        view.applyBackground()
     }
 
     final class ChromeProbe: NSView {
         var title = ""
+        var isPrivate = false
         var onInsets: ((WindowChromeInsets) -> Void)?
         private var lastInsets: WindowChromeInsets?
+        private var appliedPrivate: Bool?
         private var didConfigure = false
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
+            appliedPrivate = nil
             guard let window, !didConfigure else {
                 pushTitle()
+                applyBackground()
                 report()
                 return
             }
@@ -171,7 +258,8 @@ struct WindowChromeController: NSViewRepresentable {
             window.titlebarAppearsTransparent = true
             window.titlebarSeparatorStyle = .none
             window.styleMask.insert(.fullSizeContentView)
-            window.backgroundColor = .windowBackgroundColor
+            window.titleVisibility = .hidden
+            applyBackground()
             pushTitle()
             report()
         }
@@ -186,6 +274,14 @@ struct WindowChromeController: NSViewRepresentable {
             window.title = title
         }
 
+        func applyBackground() {
+            guard let window, appliedPrivate != isPrivate else { return }
+            appliedPrivate = isPrivate
+            window.backgroundColor = isPrivate
+                ? NSColor(srgbRed: 0.109, green: 0.109, blue: 0.118, alpha: 1)
+                : .windowBackgroundColor
+        }
+
         private func report() {
             guard let window, let close = window.standardWindowButton(.closeButton) else { return }
             let fullscreen = window.styleMask.contains(.fullScreen)
@@ -196,11 +292,13 @@ struct WindowChromeController: NSViewRepresentable {
             } else {
                 buttonMaxX = button.maxX
             }
-            let viewTop = convert(bounds, to: nil).maxY
-            let overlaps = !fullscreen && viewTop > button.minY + 1
+            let viewFrame = convert(bounds, to: nil)
+            let overlaps = !fullscreen && viewFrame.maxY > button.minY + 1
+            let centerFromTop = fullscreen ? 22 : max(12, viewFrame.maxY - button.midY)
             let next = WindowChromeInsets(
-                leading: overlaps ? buttonMaxX - convert(bounds, to: nil).minX + 10 : 8,
-                top: overlaps ? max(0, viewTop - button.minY + 6) : 0
+                leading: overlaps ? buttonMaxX - viewFrame.minX + 8 : 10,
+                top: overlaps ? max(0, viewFrame.maxY - button.minY + 6) : 0,
+                buttonCenter: centerFromTop
             )
             guard next != lastInsets else { return }
             lastInsets = next
@@ -219,20 +317,19 @@ struct StatusBubble: View {
                 .font(.system(size: 11))
                 .lineLimit(1)
                 .truncationMode(.middle)
-                .foregroundStyle(.primary.opacity(0.82))
+                .foregroundStyle(.primary.opacity(0.88))
                 .padding(.horizontal, 8)
-                .padding(.vertical, 4)
+                .padding(.vertical, 3)
                 .background(
                     RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .fill(Color(nsColor: .windowBackgroundColor).opacity(0.96))
-                        .shadow(color: Color.black.opacity(0.14), radius: 3, y: 1)
+                        .fill(Color(nsColor: .windowBackgroundColor).opacity(0.94))
                 )
                 .overlay(
                     RoundedRectangle(cornerRadius: 6, style: .continuous)
                         .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
                 )
-                .frame(maxWidth: 520, alignment: .leading)
-                .padding(8)
+                .frame(maxWidth: 480, alignment: .leading)
+                .padding(10)
                 .allowsHitTesting(false)
         }
     }

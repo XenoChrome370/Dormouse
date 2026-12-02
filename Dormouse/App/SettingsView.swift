@@ -98,7 +98,7 @@ private struct GeneralSettingsPane: View {
                         FocusedBrowser.tabs?.useVerticalTabs = newValue
                     }
                 ))
-                Text("Sidebar tab strip instead of the top Chrome-style strip.")
+                Text("Show tabs in a sidebar. The top bar keeps them beside the address field.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

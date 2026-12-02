@@ -85,42 +85,38 @@ enum StartPage {
 <style>
   :root {
     color-scheme: light dark;
-    --bg: #ffffff;
-    --fg: #202124;
-    --muted: rgba(60, 64, 67, 0.72);
-    --faint: rgba(95, 99, 104, 0.88);
-    --field: #ffffff;
-    --stroke: rgba(223, 225, 229, 1);
-    --accent: #1a73e8;
-    --accent-ring: rgba(26, 115, 232, 0.18);
-    --key-bg: #f1f3f4;
-    --key-stroke: rgba(218, 220, 224, 1);
-    --key-shadow: transparent;
-    --mark-shadow: drop-shadow(0 10px 24px rgba(32, 33, 36, 0.10));
-    --field-shadow: 0 1px 6px rgba(32, 33, 36, 0.12);
-    --pill: #5f6368;
-    --pill-bg: rgba(232, 234, 237, 0.9);
-    --pill-stroke: rgba(218, 220, 224, 1);
+    --bg: #f5f5f7;
+    --fg: #1d1d1f;
+    --muted: rgba(60, 60, 67, 0.64);
+    --faint: rgba(60, 60, 67, 0.46);
+    --field: rgba(0, 0, 0, 0.045);
+    --field-focus: #ffffff;
+    --accent: #007aff;
+    --accent-ring: rgba(0, 122, 255, 0.32);
+    --key-bg: rgba(255, 255, 255, 0.72);
+    --key-stroke: rgba(0, 0, 0, 0.06);
+    --tile: #ffffff;
+    --tile-stroke: rgba(0, 0, 0, 0.06);
+    --pill: rgba(60, 60, 67, 0.72);
+    --pill-bg: rgba(0, 0, 0, 0.05);
   }
 
   @media (prefers-color-scheme: dark) {
     :root {
-      --bg: #202124;
-      --fg: #e8eaed;
-      --muted: rgba(232, 234, 237, 0.64);
-      --faint: rgba(154, 160, 166, 0.95);
-      --field: #303134;
-      --stroke: #5f6368;
-      --accent: #8ab4f8;
-      --accent-ring: rgba(138, 180, 248, 0.22);
-      --key-bg: #303134;
-      --key-stroke: #5f6368;
-      --key-shadow: transparent;
-      --mark-shadow: drop-shadow(0 14px 28px rgba(0, 0, 0, 0.35));
-      --field-shadow: 0 1px 6px rgba(0, 0, 0, 0.35);
-      --pill: #9aa0a6;
-      --pill-bg: rgba(60, 64, 67, 0.9);
-      --pill-stroke: #5f6368;
+      --bg: #1c1c1e;
+      --fg: #f5f5f7;
+      --muted: rgba(235, 235, 245, 0.6);
+      --faint: rgba(235, 235, 245, 0.42);
+      --field: rgba(255, 255, 255, 0.08);
+      --field-focus: rgba(255, 255, 255, 0.14);
+      --accent: #0a84ff;
+      --accent-ring: rgba(10, 132, 255, 0.45);
+      --key-bg: rgba(255, 255, 255, 0.08);
+      --key-stroke: rgba(255, 255, 255, 0.1);
+      --tile: rgba(255, 255, 255, 0.08);
+      --tile-stroke: rgba(255, 255, 255, 0.08);
+      --pill: rgba(235, 235, 245, 0.7);
+      --pill-bg: rgba(255, 255, 255, 0.08);
     }
   }
 
@@ -129,32 +125,41 @@ enum StartPage {
   html, body {
     height: 100%;
     margin: 0;
-    overflow: hidden;
     background: var(--bg);
     color: var(--fg);
     font: 14px/1.4 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif;
     -webkit-font-smoothing: antialiased;
   }
 
-  body.private { --bg: #f8f9fa; }
-  @media (prefers-color-scheme: dark) {
-    body.private { --bg: #292a2d; }
+  body.private {
+    --bg: #1c1c1e;
+    --fg: #f5f5f7;
+    --muted: rgba(235, 235, 245, 0.6);
+    --faint: rgba(235, 235, 245, 0.42);
+    --field: rgba(255, 255, 255, 0.08);
+    --field-focus: rgba(255, 255, 255, 0.14);
+    --accent: #64b5ff;
+    --accent-ring: rgba(100, 181, 255, 0.4);
+    --key-bg: rgba(255, 255, 255, 0.08);
+    --key-stroke: rgba(255, 255, 255, 0.1);
+    --tile: rgba(255, 255, 255, 0.08);
+    --tile-stroke: rgba(255, 255, 255, 0.08);
+    --pill: rgba(235, 235, 245, 0.78);
+    --pill-bg: rgba(255, 255, 255, 0.08);
+    color-scheme: dark;
   }
 
   main {
-    position: relative;
     min-height: 100%;
     display: flex;
     flex-direction: column;
     align-items: center;
-    justify-content: center;
-    padding: 28px 28px 9vh;
+    padding: 11vh 28px 32px;
   }
 
   .mark {
-    width: min(188px, 46vw);
+    width: min(72px, 22vw);
     height: auto;
-    filter: var(--mark-shadow);
     user-select: none;
     -webkit-user-drag: none;
   }
@@ -166,40 +171,34 @@ enum StartPage {
     .mark.light { display: block; }
   }
 
+  body.private .mark.dark { display: block; }
+  body.private .mark.light { display: none; }
+
   h1 {
-    margin: 18px 0 0;
-    font-size: 26px;
-    font-weight: 500;
-    letter-spacing: -0.02em;
+    margin: 10px 0 0;
+    font-size: 22px;
+    font-weight: 600;
+    letter-spacing: -0.022em;
     line-height: 1.1;
   }
 
   .meta {
+    display: none;
     margin: 8px 0 0;
-    min-height: 22px;
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: center;
-    align-items: center;
-    gap: 10px;
-    color: var(--muted);
-    font-size: 13px;
-    font-weight: 450;
-    letter-spacing: -0.01em;
   }
 
+  body.private .meta { display: flex; }
+
   .pill {
-    display: none;
+    display: inline-flex;
     align-items: center;
     gap: 6px;
-    padding: 3px 9px 3px 8px;
+    padding: 2px 8px 2px 7px;
     border-radius: 999px;
-    border: 1px solid var(--pill-stroke);
     background: var(--pill-bg);
     color: var(--pill);
     font-size: 11px;
     font-weight: 600;
-    letter-spacing: 0.02em;
   }
 
   .pill i {
@@ -210,11 +209,9 @@ enum StartPage {
     display: block;
   }
 
-  body.private .pill { display: inline-flex; }
-
   form {
-    width: min(584px, 100%);
-    margin-top: 28px;
+    width: min(560px, 100%);
+    margin-top: 22px;
   }
 
   .field {
@@ -224,7 +221,7 @@ enum StartPage {
 
   .field svg {
     position: absolute;
-    left: 16px;
+    left: 12px;
     top: 50%;
     transform: translateY(-50%);
     color: var(--faint);
@@ -235,43 +232,36 @@ enum StartPage {
 
   input {
     width: 100%;
-    height: 46px;
+    height: 38px;
     margin: 0;
-    padding: 0 18px 0 48px;
-    border-radius: 24px;
-    border: 1px solid var(--stroke);
+    padding: 0 14px 0 36px;
+    border-radius: 10px;
+    border: 0;
     background: var(--field);
     color: var(--fg);
-    font: 16px/1.2 -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
+    font: 15px/1.2 -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
     letter-spacing: -0.011em;
     outline: none;
     caret-color: var(--accent);
-    box-shadow: var(--field-shadow);
-    transition: border-color 0.15s ease, box-shadow 0.15s ease, background 0.15s ease;
   }
 
   input::placeholder { color: var(--faint); }
 
-  input:hover {
-    border-color: color-mix(in srgb, var(--fg) 12%, var(--stroke));
-    box-shadow: 0 1px 8px rgba(32, 33, 36, 0.18);
-  }
-
   input:focus {
-    border-color: transparent;
-    box-shadow: 0 1px 8px rgba(32, 33, 36, 0.22), 0 0 0 1px var(--accent-ring);
+    background: var(--field-focus);
+    box-shadow: 0 0 0 3px var(--accent-ring);
   }
 
   .hints {
     display: flex;
     flex-wrap: wrap;
     justify-content: center;
-    gap: 8px 22px;
-    margin: 18px 0 0;
+    gap: 8px 18px;
+    margin: 22px 0 0;
     padding: 0;
     list-style: none;
     color: var(--muted);
-    font-size: 12.5px;
+    font-size: 12px;
     user-select: none;
   }
 
@@ -284,34 +274,46 @@ enum StartPage {
   kbd {
     font: 600 11px/1 -apple-system, BlinkMacSystemFont, sans-serif;
     color: var(--fg);
-    padding: 3px 6px 2px;
+    padding: 3px 5px 2px;
     border-radius: 5px;
-    border: 1px solid var(--key-stroke);
     background: var(--key-bg);
-    box-shadow: 0 1px 0 var(--key-shadow);
+    box-shadow: inset 0 0 0 1px var(--key-stroke);
   }
 
   ::selection { background: var(--accent-ring); }
+
+  .shortcuts[hidden] { display: none !important; }
 
   .shortcuts:not([hidden]) {
     display: flex;
     flex-wrap: wrap;
     justify-content: center;
-    gap: 4px;
-    width: min(640px, 100%);
-    margin: 22px 0 0;
+    gap: 2px 0;
+    width: min(560px, 100%);
+    margin: 26px 0 0;
     padding: 0;
+  }
+
+  .shortcuts:not([hidden])::before {
+    content: "Favorites";
+    flex: 1 0 100%;
+    margin: 0 0 8px;
+    text-align: center;
+    font-size: 13px;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+    color: var(--muted);
   }
 
   body.private .shortcuts { display: none !important; }
 
   .shortcut {
     position: relative;
-    width: 92px;
+    width: 84px;
     margin: 0;
-    padding: 8px 6px 10px;
+    padding: 6px 4px 8px;
     border: 0;
-    border-radius: 12px;
+    border-radius: 10px;
     background: transparent;
     color: var(--fg);
     cursor: pointer;
@@ -325,23 +327,23 @@ enum StartPage {
   }
 
   .shortcut .glyph {
-    width: 48px;
-    height: 48px;
+    width: 52px;
+    height: 52px;
     margin: 0 auto;
-    border-radius: 50%;
+    border-radius: 12px;
     display: flex;
     align-items: center;
     justify-content: center;
-    background: var(--key-bg);
-    border: 1px solid var(--key-stroke);
-    font: 600 18px/1 -apple-system, BlinkMacSystemFont, sans-serif;
+    background: var(--tile);
+    box-shadow: inset 0 0 0 1px var(--tile-stroke);
+    font: 600 20px/1 -apple-system, BlinkMacSystemFont, sans-serif;
   }
 
   .shortcut .label {
     display: block;
-    margin-top: 8px;
-    font-size: 12px;
-    font-weight: 450;
+    margin-top: 6px;
+    font-size: 11px;
+    font-weight: 500;
     color: var(--muted);
     white-space: nowrap;
     overflow: hidden;
@@ -350,8 +352,8 @@ enum StartPage {
 
   .shortcut .tools {
     position: absolute;
-    top: 4px;
-    right: 4px;
+    top: 2px;
+    right: 2px;
     display: none;
     gap: 2px;
   }
@@ -365,38 +367,18 @@ enum StartPage {
     padding: 0;
     border: 0;
     border-radius: 50%;
-    background: var(--field);
+    background: var(--bg);
     color: var(--fg);
-    box-shadow: 0 0 0 1px var(--stroke);
+    box-shadow: inset 0 0 0 1px var(--tile-stroke);
     font: 600 12px/18px -apple-system, BlinkMacSystemFont, sans-serif;
     cursor: pointer;
   }
 
-  .mark, h1, .meta, form, .shortcuts, .hints {
-    animation: rise 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
-  }
-  h1 { animation-delay: 40ms; }
-  .meta { animation-delay: 80ms; }
-  form { animation-delay: 110ms; }
-  .shortcuts { animation-delay: 140ms; }
-  .hints { animation-delay: 180ms; }
-
-  @keyframes rise {
-    from { opacity: 0; transform: translateY(10px); }
-    to { opacity: 1; transform: none; }
-  }
-
   @media (max-height: 560px) {
-    html, body { overflow: auto; }
-    main { padding: 36px 28px 24px; justify-content: flex-start; }
-    .mark { width: min(132px, 40vw); }
-    h1 { font-size: 22px; margin-top: 12px; }
-    form { margin-top: 16px; }
-  }
-
-  @media (prefers-reduced-motion: reduce) {
-    input { transition: none; }
-    .mark, h1, .meta, form, .shortcuts, .hints { animation: none; }
+    main { padding-top: 28px; }
+    .mark { width: 56px; }
+    h1 { font-size: 18px; }
+    form { margin-top: 14px; }
   }
 </style>
 </head>
@@ -406,38 +388,27 @@ enum StartPage {
   <img class="mark light" src="mark-light.png" alt="" draggable="false">
   <h1>Dormouse</h1>
   <p class="meta">
-    <span id="when"></span>
     <span class="pill"><i></i>Private</span>
   </p>
   <form id="go" role="search">
     <label class="field">
-      <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+      <svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true">
         <circle cx="7" cy="7" r="4.25" fill="none" stroke="currentColor" stroke-width="1.6"/>
         <path d="M10.3 10.3 L13.4 13.4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
       </svg>
-      <input id="q" type="text" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" autofocus placeholder="Search {{ENGINE}} or type a URL">
+      <input id="q" type="text" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="Search or enter website name">
     </label>
   </form>
-  <nav id="shortcuts" class="shortcuts" aria-label="Shortcuts" hidden></nav>
+  <nav id="shortcuts" class="shortcuts" aria-label="Favorites" hidden></nav>
   <ul class="hints">
-    <li><kbd>⌘</kbd><kbd>L</kbd> Focus address bar</li>
+    <li><kbd>⌘</kbd><kbd>L</kbd> Address field</li>
     <li><kbd>⌘</kbd><kbd>T</kbd> New tab</li>
-    <li><kbd>⌘</kbd><kbd>⇧</kbd><kbd>N</kbd> New private tab</li>
+    <li><kbd>⌘</kbd><kbd>⇧</kbd><kbd>N</kbd> Private tab</li>
   </ul>
 </main>
 <script>
   (function () {
-    function renderWhen() {
-      var now = new Date();
-      var time = now.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
-      var date = now.toLocaleDateString([], { weekday: "long", month: "long", day: "numeric" });
-      document.getElementById("when").textContent = time + "  ·  " + date;
-    }
-    renderWhen();
-    setInterval(renderWhen, 30000);
-
     var field = document.getElementById("q");
-    try { field.focus(); } catch (e) {}
 
     function post(message) {
       if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.dormouse) {

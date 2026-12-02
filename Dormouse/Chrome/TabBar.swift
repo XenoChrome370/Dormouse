@@ -2,132 +2,288 @@ import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
+enum TabBarPlacement {
+    /// One row: back/forward, tabs, and the address field inside the active tab.
+    case top
+    case sidebar
+}
+
+struct ExtensionSheetItem: Identifiable {
+    let id: String
+}
+
 struct TabBar: View {
     @ObservedObject var tabs: TabManager
     @ObservedObject var extensions: LazyExtensionManager
+    @ObservedObject var omnibox: OmniboxPresenter
+    var placement: TabBarPlacement
+    var palette: ChromePalette
     var rulesReady: Bool = true
     var rulesHelp: String = "Compiling content rules…"
     var leadingInset: CGFloat = 8
-    var topInset: CGFloat = 0
-    @State private var openPopupID: String?
+    /// Distance from the top of the window to the traffic-light center.
+    var buttonCenter: CGFloat = 16
+    var onOpenExtension: (String) -> Void
+
     @State private var hoveredTabID: UUID?
     @State private var draggingTabID: UUID?
-    @State private var hoveringNewTab = false
 
     var body: some View {
-        Group {
-            if tabs.useVerticalTabs {
-                vertical
-            } else {
-                horizontal
-            }
-        }
-        // One sheet host — avoid per-button `.popover` which trips AppKit layout exceptions.
-        .sheet(item: Binding(
-            get: { openPopupID.map(ExtensionSheetItem.init(id:)) },
-            set: { openPopupID = $0?.id }
-        )) { item in
-            ExtensionPopupView(manager: extensions, extensionID: item.id)
-                .id(item.id)
-                .frame(width: 360, height: 480)
-        }
-        .onChange(of: extensions.pendingPopupExtensionID) { _, newID in
-            guard let newID else { return }
-            openPopupID = newID
-            extensions.pendingPopupExtensionID = nil
+        switch placement {
+        case .top:
+            topBar
+        case .sidebar:
+            sidebar
         }
     }
 
-    private var horizontal: some View {
-        HStack(spacing: 0) {
+    // MARK: - Compact top bar
+
+    private var controlPad: CGFloat {
+        let center = min(34, max(12, buttonCenter))
+        return max(4, center - 16)
+    }
+
+    /// Fixed height. An unconstrained bar is flexible in a VStack and splits the window with the page.
+    private var barHeight: CGFloat { controlPad + 32 + 6 }
+
+    private var topBar: some View {
+        HStack(spacing: 2) {
             WindowDragArea()
-                .frame(width: max(leadingInset, 0))
+                .frame(width: max(leadingInset, 4))
 
-            // Fits the tabs beside the + when there's room; scrolls once they overflow.
-            // Measuring the row to size the scroll view collapsed it to zero.
-            ViewThatFits(in: .horizontal) {
-                relaxedStrip
-                scrollingStrip
+            navCluster
+
+            tabCluster
+                .frame(maxWidth: .infinity)
+                .frame(height: 32)
+
+            if !rulesReady {
+                ProgressView()
+                    .controlSize(.small)
+                    .tint(palette.secondaryLabel)
+                    .help(rulesHelp)
+                    .padding(.horizontal, 4)
             }
+
+            ToolbarTrailingActions(
+                tabs: tabs,
+                extensions: extensions,
+                palette: palette,
+                onOpenExtension: onOpenExtension
+            )
+            .padding(.trailing, 6)
         }
-        .frame(height: 42)
-        .background(stripBackground.animation(.easeOut(duration: 0.18), value: tabs.activeTab?.isPrivate == true))
+        .padding(.top, controlPad)
+        .padding(.bottom, 6)
+        .frame(height: barHeight)
+        .background(palette.bar)
         .overlay(alignment: .bottom) {
-            Rectangle()
-                .fill(Color.primary.opacity(0.08))
-                .frame(height: 1)
+            ChromeHairline(progress: tabs, color: palette.separator)
         }
     }
 
-    /// Ideal width is the tabs plus a minimum drag region, so ViewThatFits can tell when it no longer fits.
-    private var relaxedStrip: some View {
+    private var navCluster: some View {
         HStack(spacing: 0) {
-            tabRow
-            newTabButton
-            Spacer(minLength: 28)
-                .background(WindowDragArea(onDoubleClick: { tabs.newTab() }))
-                .onDrop(of: [UTType.text], isTargeted: nil) { _ in
-                    draggingTabID = nil
-                    return false
-                }
+            ChromeIconButton(
+                systemName: "chevron.left",
+                help: "Back (⌘[)",
+                disabled: !(tabs.activeTab?.canGoBack ?? false),
+                foreground: palette.secondaryLabel,
+                disabledForeground: palette.tertiaryLabel,
+                hoverFill: palette.hover
+            ) {
+                tabs.goBack()
+            }
+            ChromeIconButton(
+                systemName: "chevron.right",
+                help: "Forward (⌘])",
+                disabled: !(tabs.activeTab?.canGoForward ?? false),
+                foreground: palette.secondaryLabel,
+                disabledForeground: palette.tertiaryLabel,
+                hoverFill: palette.hover
+            ) {
+                tabs.goForward()
+            }
         }
     }
 
-    private var scrollingStrip: some View {
-        HStack(spacing: 0) {
-            ScrollViewReader { proxy in
-                ScrollView(.horizontal, showsIndicators: false) {
-                    tabRow
+    /// One address field for the life of the bar. The scroll view stays mounted so
+    /// crossing the scroll threshold doesn't rebuild it. Its width is computed from
+    /// the cluster, not measured back from the row — that feedback loop collapsed
+    /// the strip to zero.
+    private var tabCluster: some View {
+        GeometryReader { geo in
+            let plus: CGFloat = 28
+            let available = max(0, geo.size.width - plus)
+            let layout = TabStripLayout(
+                available: available,
+                inactiveCount: inactiveCount,
+                hasActive: tabs.activeTab != nil
+            )
+            HStack(spacing: 0) {
+                ScrollViewReader { proxy in
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        strip(layout)
+                    }
+                    .defaultScrollAnchor(.leading)
+                    .scrollDisabled(!layout.scrolls)
+                    .scrollBounceBehavior(.basedOnSize)
+                    .frame(width: layout.scrolls ? nil : min(layout.contentWidth, available))
+                    .frame(maxWidth: layout.scrolls ? .infinity : min(layout.contentWidth, available))
+                    .onChange(of: tabs.activeTabID) { _, id in
+                        guard layout.scrolls, let id else { return }
+                        proxy.scrollTo(id, anchor: .center)
+                    }
                 }
-                .scrollBounceBehavior(.basedOnSize)
-                .onChange(of: tabs.activeTabID) { _, id in
-                    guard let id else { return }
-                    // The newest tab sits at the end; centering it leaves it clipped under the +.
-                    let anchor: UnitPoint = tabs.tabs.last?.id == id ? .trailing : .center
-                    proxy.scrollTo(id, anchor: anchor)
+
+                newTabButton
+
+                // Empty stretch after the tabs. Double-click opens a tab; drag moves the window.
+                WindowDragArea(onDoubleClick: layout.scrolls ? nil : { tabs.newTab() })
+                    .frame(width: layout.scrolls ? 8 : nil)
+                    .frame(maxWidth: layout.scrolls ? 8 : .infinity)
+            }
+        }
+    }
+
+    private var inactiveCount: Int {
+        guard tabs.activeTab != nil else { return tabs.tabs.count }
+        return max(0, tabs.tabs.count - 1)
+    }
+
+    private func strip(_ layout: TabStripLayout) -> some View {
+        HStack(spacing: 2) {
+            ForEach(tabsBeforeActive) { tab in
+                inactiveTab(tab, width: layout.inactiveWidth)
+            }
+            if let active = tabs.activeTab {
+                ActiveTabSlot(
+                    tabs: tabs,
+                    omnibox: omnibox,
+                    tab: active,
+                    palette: palette,
+                    draggingTabID: $draggingTabID
+                )
+                .frame(width: layout.activeWidth)
+                .overlay(alignment: .leading) {
+                    Color.clear
+                        .frame(width: 1, height: 1)
+                        .id(active.id)
                 }
             }
-            newTabButton
-            WindowDragArea(onDoubleClick: { tabs.newTab() })
-                .frame(width: 20)
+            ForEach(tabsAfterActive) { tab in
+                inactiveTab(tab, width: layout.inactiveWidth)
+            }
         }
+        .padding(.horizontal, 1)
+        .animation(TabManager.tabStripAnimation, value: tabs.tabs.map(\.id))
+    }
+
+    private var tabsBeforeActive: [BrowserTab] {
+        guard let index = tabs.tabs.firstIndex(where: { $0.id == tabs.activeTabID }) else {
+            return tabs.activeTab == nil ? tabs.tabs : []
+        }
+        return Array(tabs.tabs[..<index])
+    }
+
+    private var tabsAfterActive: [BrowserTab] {
+        guard let index = tabs.tabs.firstIndex(where: { $0.id == tabs.activeTabID }) else {
+            return []
+        }
+        return Array(tabs.tabs[(index + 1)...])
+    }
+
+    private func inactiveTab(_ tab: BrowserTab, width: CGFloat) -> some View {
+        tabControl(tab, placement: .top)
+            .frame(width: width, height: 32)
     }
 
     private var newTabButton: some View {
-        ChromeIconButton(systemName: "plus", help: "New Tab (⌘T)") {
+        ChromeIconButton(
+            systemName: "plus",
+            help: "New Tab (⌘T)",
+            foreground: palette.secondaryLabel,
+            hoverFill: palette.hover
+        ) {
             tabs.newTab()
         }
     }
 
-    private var tabRow: some View {
-        HStack(spacing: 0) {
-            ForEach(Array(tabs.tabs.enumerated()), id: \.element.id) { index, tab in
-                let selected = tab.id == tabs.activeTabID
-                let showDivider = !selected
-                    && tabs.activeTabID != tabs.tabs[safe: index + 1]?.id
-                    && index < tabs.tabs.count - 1
+    // MARK: - Sidebar
 
-                tabButton(tab, compact: true)
-                    .id(tab.id)
+    private var sidebar: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 4) {
+                Text("Tabs")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(palette.secondaryLabel)
+                if tabs.activeTab?.isPrivate == true {
+                    Image(systemName: "eye.slash")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(palette.secondaryLabel)
+                        .help("Private")
+                }
+                Spacer(minLength: 0)
+                newTabButton
+            }
+            .padding(.leading, 12)
+            .padding(.trailing, 4)
+            .padding(.top, 2)
+            .padding(.bottom, 2)
 
-                if showDivider {
-                    Rectangle()
-                        .fill(Color.primary.opacity(0.10))
-                        .frame(width: 1, height: 16)
+            ScrollViewReader { proxy in
+                ScrollView(.vertical, showsIndicators: false) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        ForEach(tabs.tabs) { tab in
+                            tabControl(tab, placement: .sidebar)
+                                .id(tab.id)
+                        }
+                    }
+                    .padding(.horizontal, 6)
+                    .padding(.bottom, 8)
+                    .animation(TabManager.tabStripAnimation, value: tabs.tabs.map(\.id))
+                }
+                .onChange(of: tabs.activeTabID) { _, id in
+                    guard let id else { return }
+                    withAnimation(.easeOut(duration: 0.12)) {
+                        proxy.scrollTo(id, anchor: .center)
+                    }
                 }
             }
+
+            if !rulesReady {
+                HStack(spacing: 6) {
+                    ProgressView()
+                        .controlSize(.small)
+                        .tint(palette.secondaryLabel)
+                    Text("Compiling filters")
+                        .font(.system(size: 11))
+                        .foregroundStyle(palette.secondaryLabel)
+                        .lineLimit(1)
+                }
+                .help(rulesHelp)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+            }
         }
-        .padding(.leading, 6)
-        .padding(.trailing, 2)
-        .animation(TabManager.tabStripAnimation, value: tabs.tabs.map(\.id))
+        .frame(width: 232)
+        .frame(maxHeight: .infinity, alignment: .top)
+        .background(palette.bar)
+        .overlay(alignment: .trailing) {
+            Rectangle()
+                .fill(palette.separator)
+                .frame(width: 1)
+        }
     }
 
-    private func tabButton(_ tab: BrowserTab, compact: Bool) -> some View {
+    private func tabControl(_ tab: BrowserTab, placement: TabBarPlacement) -> some View {
         ChromeTab(
             tab: tab,
             selected: tab.id == tabs.activeTabID,
             hovered: hoveredTabID == tab.id,
-            compact: compact,
+            placement: placement,
+            palette: palette,
             onSelect: { tabs.selectTab(tab.id) },
             onClose: { tabs.closeTab(tab.id) },
             onCloseOthers: { tabs.closeOtherTabs(keeping: tab.id) },
@@ -145,16 +301,15 @@ struct TabBar: View {
                 tabs.newTab(privateBrowsing: tab.isPrivate, url: tab.url, focusOmnibox: false)
             }
         )
-        .opacity(draggingTabID == tab.id ? 0.45 : 1)
-        .transition(compact ? Self.horizontalTabTransition : Self.verticalTabTransition)
+        .opacity(draggingTabID == tab.id ? 0.4 : 1)
         .onHover { hovering in
             hoveredTabID = hovering ? tab.id : (hoveredTabID == tab.id ? nil : hoveredTabID)
         }
         .onDrag {
             draggingTabID = tab.id
-            return NSItemProvider(object: tab.id.uuidString as NSString)
+            return TabDrag.provider(for: tab.id)
         }
-        .onDrop(of: [UTType.text], delegate: TabReorderDropDelegate(
+        .onDrop(of: [TabDrag.utType], delegate: TabReorderDropDelegate(
             targetID: tab.id,
             draggingTabID: $draggingTabID,
             onMove: { source in
@@ -162,219 +317,247 @@ struct TabBar: View {
             }
         ))
     }
+}
 
-    private var vertical: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            WindowDragArea()
-                .frame(height: max(topInset, 6))
+// MARK: - Widths
 
-            ScrollViewReader { proxy in
-                ScrollView(.vertical, showsIndicators: false) {
-                    VStack(alignment: .leading, spacing: 1) {
-                        ForEach(tabs.tabs) { tab in
-                            tabButton(tab, compact: false)
-                                .id(tab.id)
-                        }
-                    }
-                    .padding(.horizontal, 6)
-                    .padding(.top, 4)
-                    .animation(TabManager.tabStripAnimation, value: tabs.tabs.map(\.id))
-                }
-                .onChange(of: tabs.activeTabID) { _, id in
-                    guard let id else { return }
-                    withAnimation(.easeOut(duration: 0.15)) {
-                        proxy.scrollTo(id, anchor: .center)
-                    }
-                }
-            }
+/// Decides tab widths from the space left after back/forward and the + button.
+/// Shrinking happens before scrolling so a handful of tabs stay on one row.
+private struct TabStripLayout {
+    var scrolls: Bool
+    var inactiveWidth: CGFloat
+    var activeWidth: CGFloat
+    /// Width of the tab row itself, not including empty space after it.
+    var contentWidth: CGFloat
 
-            Button {
-                tabs.newTab()
-            } label: {
-                Label("New tab", systemImage: "plus")
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 7)
-                    .background(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .fill(hoveringNewTab ? ChromeTheme.buttonHover : Color.clear)
-                    )
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .onHover { hoveringNewTab = $0 }
-            .help("New Tab (⌘T)")
-            .padding(.horizontal, 6)
-            .padding(.top, 2)
+    init(available: CGFloat, inactiveCount: Int, hasActive: Bool) {
+        let spacing: CGFloat = 2
+        let pad: CGFloat = 2
+        let activeMax: CGFloat = 560
+        let activeMin: CGFloat = 220
+        let inactiveIdeal: CGFloat = 148
+        let inactiveMin: CGFloat = 88
+        let count = CGFloat(inactiveCount)
+        let gaps = spacing * count + pad
 
-            Spacer(minLength: 8)
-
-            if !rulesReady || !extensions.toolbarExtensions.isEmpty {
-                Divider().padding(.horizontal, 10)
-            }
-            if !rulesReady {
-                HStack(spacing: 6) {
-                    ProgressView().controlSize(.small)
-                    Text("Compiling filters")
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
-                .help(rulesHelp)
-                .padding(.horizontal, 12)
-                .padding(.top, 6)
-            }
-            extensionTray
-                .padding(.horizontal, 6)
-                .padding(.top, 4)
-            verticalChromeButtons
-                .padding(.horizontal, 6)
-                .padding(.bottom, 8)
+        func content(active: CGFloat, inactive: CGFloat) -> CGFloat {
+            gaps + (hasActive ? active : 0) + count * inactive
         }
-        .frame(width: 216)
-        .background(stripBackground.animation(.easeOut(duration: 0.18), value: tabs.activeTab?.isPrivate == true))
-        .overlay(alignment: .trailing) {
-            Rectangle()
-                .fill(Color.primary.opacity(0.08))
-                .frame(width: 1)
+
+        if available < 80 {
+            scrolls = false
+            inactiveWidth = inactiveIdeal
+            activeWidth = 320
+            contentWidth = content(active: activeWidth, inactive: inactiveWidth)
+            return
         }
-    }
 
-    private var stripBackground: Color {
-        if tabs.activeTab?.isPrivate == true {
-            return ChromeTheme.privateTabStripBackground
+        if !hasActive {
+            let ideal = content(active: 0, inactive: inactiveIdeal)
+            scrolls = inactiveCount > 0 && ideal > available
+            inactiveWidth = scrolls ? inactiveMin : inactiveIdeal
+            activeWidth = 0
+            contentWidth = content(active: 0, inactive: inactiveWidth)
+            return
         }
-        return ChromeTheme.tabStripBackground
-    }
 
-    private static var horizontalTabTransition: AnyTransition {
-        .asymmetric(
-            insertion: .opacity
-                .combined(with: .scale(scale: 0.92, anchor: .leading))
-                .combined(with: .offset(x: -8)),
-            removal: .opacity
-                .combined(with: .scale(scale: 0.82, anchor: .leading))
-                .combined(with: .offset(y: 6))
-        )
-    }
-
-    private static var verticalTabTransition: AnyTransition {
-        .asymmetric(
-            insertion: .opacity
-                .combined(with: .move(edge: .top))
-                .combined(with: .scale(scale: 0.96, anchor: .top)),
-            removal: .opacity
-                .combined(with: .scale(scale: 0.9, anchor: .leading))
-                .combined(with: .offset(x: -12))
-        )
-    }
-
-    private var extensionTray: some View {
-        HStack(spacing: 2) {
-            ForEach(extensions.toolbarExtensions) { ext in
-                ExtensionToolbarButton(ext: ext, iconSize: 14) {
-                    openPopupID = ext.id
-                }
-            }
+        if inactiveCount == 0 {
+            scrolls = false
+            inactiveWidth = inactiveIdeal
+            activeWidth = min(activeMax, max(180, available - pad))
+            contentWidth = content(active: activeWidth, inactive: 0)
+            return
         }
-    }
 
-    private var verticalChromeButtons: some View {
-        HStack(spacing: 4) {
-            ChromeIconButton(
-                systemName: "rectangle.split.2x1",
-                help: "Toggle Split View (⌘⇧S)",
-                emphasized: tabs.isSplitViewEnabled
-            ) {
-                tabs.toggleSplitView()
-            }
-            ChromeIconButton(
-                systemName: "rectangle.topthird.inset.filled",
-                help: "Toggle vertical tabs",
-                emphasized: true
-            ) {
-                tabs.useVerticalTabs.toggle()
-            }
-            ChromeOverflowMenu(tabs: tabs)
-                .frame(width: 32, height: 28)
+        if content(active: activeMax, inactive: inactiveIdeal) <= available {
+            scrolls = false
+            inactiveWidth = inactiveIdeal
+            activeWidth = activeMax
+            contentWidth = content(active: activeWidth, inactive: inactiveWidth)
+            return
         }
-        .padding(.top, 4)
+
+        if content(active: activeMin, inactive: inactiveMin) <= available {
+            scrolls = false
+            let extra = available - content(active: activeMin, inactive: inactiveMin)
+            let inactiveRoom = count * (inactiveIdeal - inactiveMin)
+            let inactiveGrow = min(max(0, extra), inactiveRoom)
+            inactiveWidth = inactiveMin + inactiveGrow / count
+            activeWidth = min(activeMax, activeMin + max(0, extra - inactiveGrow))
+            contentWidth = content(active: activeWidth, inactive: inactiveWidth)
+            return
+        }
+
+        scrolls = true
+        inactiveWidth = inactiveMin
+        activeWidth = activeMin
+        contentWidth = content(active: activeWidth, inactive: inactiveWidth)
     }
 }
 
-/// Extension icons + window chrome actions that sit to the right of the omnibox (Chrome layout).
+// MARK: - Active tab is the address field
+
+private struct ActiveTabSlot: View {
+    @ObservedObject var tabs: TabManager
+    @ObservedObject var omnibox: OmniboxPresenter
+    let tab: BrowserTab
+    let palette: ChromePalette
+    @Binding var draggingTabID: UUID?
+    @State private var hovering = false
+    @State private var hoveringClose = false
+
+    var body: some View {
+        HStack(spacing: 4) {
+            leadingMark
+            LocationBar(
+                tabs: tabs,
+                presenter: omnibox,
+                style: .embedded,
+                palette: palette
+            )
+        }
+        .padding(.leading, showsLeadingMark ? 6 : 8)
+        .padding(.trailing, 1)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background {
+            let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
+            shape
+                .fill(omnibox.isFocused ? palette.fieldFocused : palette.field)
+                .overlay(
+                    shape.strokeBorder(
+                        omnibox.isFocused ? Color.accentColor.opacity(0.9) : palette.fieldStroke,
+                        lineWidth: omnibox.isFocused ? 1.5 : 1
+                    )
+                )
+                .background(OmniboxFrameReporter())
+        }
+        .opacity(draggingTabID == tab.id ? 0.4 : 1)
+        .onHover { hovering = $0 }
+        .onDrop(of: [TabDrag.utType], delegate: TabReorderDropDelegate(
+            targetID: tab.id,
+            draggingTabID: $draggingTabID,
+            onMove: { source in
+                tabs.moveTab(from: source, to: tab.id)
+            }
+        ))
+        .help(tabHelp)
+    }
+
+    private var showsLeadingMark: Bool {
+        hovering || tab.page == .history || tab.url != nil
+    }
+
+    private var tabHelp: String {
+        if tab.page == .history { return "History" }
+        if let host = tab.url?.host, !tab.title.isEmpty {
+            return "\(tab.title) — \(host)"
+        }
+        return tab.title.isEmpty ? "New Tab" : tab.title
+    }
+
+    @ViewBuilder
+    private var leadingMark: some View {
+        if showsLeadingMark {
+            ZStack {
+                TabGlyph(tab: tab, palette: palette)
+                    .opacity(hovering ? 0 : 1)
+                    .onDrag {
+                        draggingTabID = tab.id
+                        return TabDrag.provider(for: tab.id)
+                    }
+                if hovering {
+                    Button {
+                        tabs.closeTab(tab.id)
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 8, weight: .bold))
+                            .foregroundStyle(palette.secondaryLabel)
+                            .frame(width: 16, height: 16)
+                            .background(Circle().fill(hoveringClose ? palette.hover : Color.clear))
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .onHover { hoveringClose = $0 }
+                    .help("Close Tab")
+                }
+            }
+            .frame(width: 16, height: 16)
+        }
+    }
+}
+
+// MARK: - Trailing toolbar
+
 struct ToolbarTrailingActions: View {
     @ObservedObject var tabs: TabManager
     @ObservedObject var extensions: LazyExtensionManager
-    @State private var openPopupID: String?
+    var palette: ChromePalette
+    var onOpenExtension: (String) -> Void
 
     var body: some View {
-        HStack(spacing: 2) {
+        HStack(spacing: 1) {
             ForEach(extensions.toolbarExtensions) { ext in
-                ExtensionToolbarButton(ext: ext, iconSize: 16) {
-                    openPopupID = ext.id
+                ExtensionToolbarButton(ext: ext, iconSize: 15, hoverFill: palette.hover) {
+                    onOpenExtension(ext.id)
                 }
             }
 
             ChromeIconButton(
                 systemName: "rectangle.split.2x1",
                 help: "Toggle Split View (⌘⇧S)",
-                emphasized: tabs.isSplitViewEnabled
+                emphasized: tabs.isSplitViewEnabled,
+                foreground: palette.secondaryLabel,
+                hoverFill: palette.hover
             ) {
                 tabs.toggleSplitView()
             }
             ChromeIconButton(
                 systemName: tabs.useVerticalTabs ? "rectangle.topthird.inset.filled" : "sidebar.left",
-                help: "Toggle vertical tabs"
+                help: "Toggle sidebar",
+                foreground: palette.secondaryLabel,
+                hoverFill: palette.hover
             ) {
                 tabs.useVerticalTabs.toggle()
             }
-            ChromeOverflowMenu(tabs: tabs)
-                .frame(width: 32, height: 28)
-        }
-        .sheet(item: Binding(
-            get: { openPopupID.map(ExtensionSheetItem.init(id:)) },
-            set: { openPopupID = $0?.id }
-        )) { item in
-            ExtensionPopupView(manager: extensions, extensionID: item.id)
-                .id(item.id)
-                .frame(width: 360, height: 480)
-        }
-        .onChange(of: extensions.pendingPopupExtensionID) { _, newID in
-            guard let newID else { return }
-            openPopupID = newID
-            extensions.pendingPopupExtensionID = nil
+            ChromeOverflowMenu(tabs: tabs, palette: palette)
+                .frame(width: 28, height: 28)
         }
     }
 }
 
-/// App menu. An AppKit button, because SwiftUI's borderless `Menu` collapses to the glyph's intrinsic size.
 struct ChromeOverflowMenu: NSViewRepresentable {
     @ObservedObject var tabs: TabManager
+    var palette: ChromePalette
 
     func makeNSView(context: Context) -> NSButton {
         let button = NSButton()
         button.isBordered = false
         button.imagePosition = .imageOnly
         button.imageScaling = .scaleProportionallyDown
-        let config = NSImage.SymbolConfiguration(pointSize: 13, weight: .semibold)
-        button.image = NSImage(systemSymbolName: "ellipsis", accessibilityDescription: "Menu")?
+        let config = NSImage.SymbolConfiguration(pointSize: 13, weight: .medium)
+        button.image = NSImage(systemSymbolName: "ellipsis", accessibilityDescription: "More")?
             .withSymbolConfiguration(config)
-        button.contentTintColor = .secondaryLabelColor
+        button.contentTintColor = tint
         button.target = context.coordinator
         button.action = #selector(Coordinator.openMenu(_:))
-        button.toolTip = "Customize and control Dormouse"
+        button.toolTip = "More"
         return button
     }
 
     func updateNSView(_ button: NSButton, context: Context) {
         context.coordinator.tabs = tabs
+        button.contentTintColor = tint
     }
 
     func makeCoordinator() -> Coordinator {
         Coordinator(tabs: tabs)
+    }
+
+    private var tint: NSColor {
+        if palette.isPrivate {
+            return NSColor.white.withAlphaComponent(0.62)
+        }
+        return .secondaryLabelColor
     }
 
     @MainActor
@@ -400,6 +583,7 @@ struct ChromeOverflowMenu: NSViewRepresentable {
             }
             add("New Tab") { [weak self] in self?.tabs.newTab() }
             add("New Private Tab") { [weak self] in self?.tabs.newTab(privateBrowsing: true) }
+            add("Home") { [weak self] in self?.tabs.goHome() }
             menu.addItem(.separator())
             add("Find…") { [weak self] in
                 guard let self else { return }
@@ -416,7 +600,7 @@ struct ChromeOverflowMenu: NSViewRepresentable {
             add(tabs.isSplitViewEnabled ? "Exit Split View" : "Split View") { [weak self] in
                 self?.tabs.toggleSplitView()
             }
-            add(tabs.useVerticalTabs ? "Horizontal Tabs" : "Vertical Tabs") { [weak self] in
+            add(tabs.useVerticalTabs ? "Hide Sidebar" : "Show Sidebar") { [weak self] in
                 self?.tabs.useVerticalTabs.toggle()
             }
             menu.addItem(.separator())
@@ -435,18 +619,86 @@ struct ChromeOverflowMenu: NSViewRepresentable {
     }
 }
 
+// MARK: - Theme
+
+struct ChromePalette {
+    var isPrivate: Bool
+    var bar: Color
+    var field: Color
+    var fieldFocused: Color
+    var fieldStroke: Color
+    var label: Color
+    var secondaryLabel: Color
+    var tertiaryLabel: Color
+    var separator: Color
+    var hover: Color
+    var highlight: Color
+    var panel: Color
+
+    static let standard = ChromePalette.resolve(isPrivate: false)
+
+    static func resolve(isPrivate: Bool) -> ChromePalette {
+        if isPrivate {
+            return ChromePalette(
+                isPrivate: true,
+                bar: Color(red: 0.109, green: 0.109, blue: 0.118),
+                field: Color.white.opacity(0.08),
+                fieldFocused: Color.white.opacity(0.14),
+                fieldStroke: Color.white.opacity(0.10),
+                label: Color.white.opacity(0.94),
+                secondaryLabel: Color.white.opacity(0.62),
+                tertiaryLabel: Color.white.opacity(0.38),
+                separator: Color.white.opacity(0.10),
+                hover: Color.white.opacity(0.08),
+                highlight: Color.white.opacity(0.12),
+                panel: Color(red: 0.17, green: 0.17, blue: 0.18)
+            )
+        }
+        return ChromePalette(
+            isPrivate: false,
+            bar: Color(nsColor: .windowBackgroundColor),
+            field: Color.primary.opacity(0.05),
+            fieldFocused: Color(nsColor: .textBackgroundColor),
+            fieldStroke: Color.primary.opacity(0.08),
+            label: .primary,
+            secondaryLabel: .secondary,
+            tertiaryLabel: Color.primary.opacity(0.38),
+            separator: Color.primary.opacity(0.10),
+            hover: Color.primary.opacity(0.06),
+            highlight: Color.primary.opacity(0.10),
+            panel: Color(nsColor: .windowBackgroundColor)
+        )
+    }
+
+    static func monogramColor(for host: String) -> Color {
+        var hash: UInt64 = 5381
+        for byte in host.utf8 {
+            hash = ((hash << 5) &+ hash) &+ UInt64(byte)
+        }
+        let hue = Double(hash % 360) / 360.0
+        return Color(hue: hue, saturation: 0.48, brightness: 0.72)
+    }
+}
+
 enum ChromeTheme {
-    static let tabStripBackground = Color.primary.opacity(0.06)
-    static let privateTabStripBackground = Color(red: 0.42, green: 0.36, blue: 0.62).opacity(0.18)
-    static let privateChromeBackground = Color(red: 0.42, green: 0.36, blue: 0.62).opacity(0.08)
-    static let activeTabFill = Color(nsColor: .windowBackgroundColor)
-    static let inactiveTabHover = Color.primary.opacity(0.07)
-    static let omniboxFill = Color.primary.opacity(0.075)
-    static let omniboxFocusedStroke = Color.accentColor.opacity(0.85)
-    static let privateAccent = Color(red: 0.45, green: 0.38, blue: 0.72)
-    static let findBarBackground = Color(nsColor: .windowBackgroundColor)
     static let progress = Color.accentColor
+    static let findBarBackground = Color(nsColor: .windowBackgroundColor)
     static let buttonHover = Color.primary.opacity(0.08)
+}
+
+struct ChromeHairline: View {
+    @ObservedObject var progress: TabManager
+    var color: Color
+
+    var body: some View {
+        ZStack(alignment: .bottom) {
+            Rectangle()
+                .fill(color)
+                .frame(height: 1)
+            NavigationProgressBar(tabs: progress)
+        }
+        .allowsHitTesting(false)
+    }
 }
 
 struct ChromeIconButton: View {
@@ -454,6 +706,9 @@ struct ChromeIconButton: View {
     var help: String = ""
     var disabled: Bool = false
     var emphasized: Bool = false
+    var foreground: Color? = nil
+    var disabledForeground: Color? = nil
+    var hoverFill: Color = ChromeTheme.buttonHover
     let action: () -> Void
     @State private var hovering = false
 
@@ -461,11 +716,11 @@ struct ChromeIconButton: View {
         Button(action: action) {
             Image(systemName: systemName)
                 .font(.system(size: 13, weight: emphasized ? .semibold : .regular))
-                .foregroundStyle(disabled ? AnyShapeStyle(.tertiary) : AnyShapeStyle(emphasized ? Color.accentColor : Color.secondary))
-                .frame(width: 32, height: 28)
+                .foregroundStyle(iconStyle)
+                .frame(width: 28, height: 28)
                 .background(
                     RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .fill(hovering && !disabled ? ChromeTheme.buttonHover : Color.clear)
+                        .fill(hovering && !disabled ? hoverFill : Color.clear)
                 )
                 .contentShape(Rectangle())
         }
@@ -473,35 +728,71 @@ struct ChromeIconButton: View {
         .disabled(disabled)
         .help(help)
         .onHover { hovering = $0 }
-        .animation(.easeOut(duration: 0.1), value: hovering)
+        .animation(.easeOut(duration: 0.08), value: hovering)
+    }
+
+    private var iconStyle: AnyShapeStyle {
+        if disabled {
+            return AnyShapeStyle(disabledForeground ?? Color.secondary.opacity(0.35))
+        }
+        if emphasized {
+            return AnyShapeStyle(Color.accentColor)
+        }
+        return AnyShapeStyle(foreground ?? Color.secondary)
+    }
+}
+
+struct ChromeMonogram: View {
+    var host: String
+    var size: CGFloat = 16
+
+    var body: some View {
+        Text(letter)
+            .font(.system(size: max(8, size * 0.52), weight: .bold, design: .rounded))
+            .foregroundStyle(.white)
+            .frame(width: size, height: size)
+            .background(
+                RoundedRectangle(cornerRadius: size * 0.24, style: .continuous)
+                    .fill(ChromePalette.monogramColor(for: host))
+            )
+    }
+
+    private var letter: String {
+        var source = host
+        if source.hasPrefix("www.") {
+            source.removeFirst(4)
+        }
+        let character = source.first(where: { $0.isLetter || $0.isNumber }) ?? "?"
+        return String(character).uppercased()
     }
 }
 
 private struct ExtensionToolbarButton: View {
     let ext: ExtensionMetadata
     var iconSize: CGFloat = 16
+    var hoverFill: Color = ChromeTheme.buttonHover
     let action: () -> Void
     @State private var hovering = false
 
     var body: some View {
         Button(action: action) {
             ExtensionIconView(iconPath: ext.iconPath, size: iconSize, badgeText: ext.badgeText)
-                .frame(width: 32, height: 28)
+                .frame(width: 28, height: 28)
                 .background(
                     RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .fill(hovering ? ChromeTheme.buttonHover : Color.clear)
+                        .fill(hovering ? hoverFill : Color.clear)
                 )
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
         .help(ext.title)
-        .animation(.easeOut(duration: 0.1), value: hovering)
+        .animation(.easeOut(duration: 0.08), value: hovering)
     }
 }
 
 /// Transparent strip that drags the window. Double-click can open a tab.
-private struct WindowDragArea: NSViewRepresentable {
+struct WindowDragArea: NSViewRepresentable {
     var onDoubleClick: (() -> Void)?
 
     func makeNSView(context: Context) -> DragView {
@@ -533,9 +824,18 @@ private struct WindowDragArea: NSViewRepresentable {
     }
 }
 
+private enum TabDrag {
+    static let utType = UTType(exportedAs: "com.dormouse.tab")
 
-private struct ExtensionSheetItem: Identifiable {
-    let id: String
+    static func provider(for id: UUID) -> NSItemProvider {
+        let provider = NSItemProvider()
+        let payload = Data(id.uuidString.utf8)
+        provider.registerDataRepresentation(forTypeIdentifier: utType.identifier, visibility: .all) { completion in
+            completion(payload, nil)
+            return nil
+        }
+        return provider
+    }
 }
 
 private struct TabReorderDropDelegate: DropDelegate {
@@ -544,9 +844,7 @@ private struct TabReorderDropDelegate: DropDelegate {
     let onMove: (UUID) -> Void
 
     func dropEntered(info: DropInfo) {
-        guard let draggingTabID,
-              draggingTabID != targetID
-        else { return }
+        guard let draggingTabID, draggingTabID != targetID else { return }
         onMove(draggingTabID)
     }
 
@@ -564,11 +862,57 @@ private struct TabReorderDropDelegate: DropDelegate {
     }
 }
 
+private struct TabGlyph: View {
+    let tab: BrowserTab
+    var palette: ChromePalette
+    @ObservedObject private var favicons = FaviconStore.shared
+
+    var body: some View {
+        if tab.page == .history {
+            Image(systemName: "clock")
+                .font(.system(size: 11))
+                .foregroundStyle(palette.secondaryLabel)
+                .frame(width: 16, height: 16)
+        } else if let image = favicons.images[tab.id] {
+            Image(nsImage: image)
+                .resizable()
+                .interpolation(.medium)
+                .frame(width: 16, height: 16)
+                .clipShape(RoundedRectangle(cornerRadius: 3, style: .continuous))
+        } else if tab.isPrivate && tab.url == nil {
+            Image(systemName: "eye.slash")
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(palette.secondaryLabel)
+                .frame(width: 16, height: 16)
+        } else if let host = tab.url?.host, let letter = host.first {
+            Text(String(letter).uppercased())
+                .font(.system(size: 9, weight: .bold, design: .rounded))
+                .foregroundStyle(.white)
+                .frame(width: 16, height: 16)
+                .background(
+                    RoundedRectangle(cornerRadius: 4, style: .continuous)
+                        .fill(ChromePalette.monogramColor(for: host))
+                )
+        } else if tab.isPrivate {
+            Image(systemName: "eye.slash")
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(palette.secondaryLabel)
+                .frame(width: 16, height: 16)
+        } else {
+            Image(systemName: "globe")
+                .font(.system(size: 11))
+                .foregroundStyle(palette.secondaryLabel)
+                .frame(width: 16, height: 16)
+        }
+    }
+}
+
 private struct ChromeTab: View {
     let tab: BrowserTab
     let selected: Bool
     let hovered: Bool
-    var compact: Bool = true
+    var placement: TabBarPlacement
+    var palette: ChromePalette
     let onSelect: () -> Void
     let onClose: () -> Void
     let onCloseOthers: () -> Void
@@ -576,49 +920,44 @@ private struct ChromeTab: View {
     let onReload: () -> Void
     let onCopyURL: () -> Void
     let onDuplicate: () -> Void
-    @ObservedObject private var favicons = FaviconStore.shared
     @State private var hoveringClose = false
+
+    private var showsClose: Bool {
+        selected || hovered
+    }
 
     var body: some View {
         HStack(spacing: 6) {
-            favicon
+            ZStack {
+                TabGlyph(tab: tab, palette: palette)
+                    .opacity(placement == .top && showsClose ? 0 : 1)
+                if placement == .top && showsClose {
+                    closeButton
+                }
+            }
+            .frame(width: 16, height: 16)
+
             Text(tab.title.isEmpty ? "New Tab" : tab.title)
                 .lineLimit(1)
-                .font(.system(size: 12, weight: selected ? .medium : .regular))
-                .foregroundStyle(selected ? AnyShapeStyle(.primary) : AnyShapeStyle(.primary.opacity(0.68)))
+                .font(.system(size: placement == .sidebar ? 13 : 12, weight: selected ? .medium : .regular))
+                .foregroundStyle(palette.label.opacity(selected ? 1 : 0.72))
 
             Spacer(minLength: 0)
 
-            if selected || hovered {
-                Button(action: onClose) {
-                    Image(systemName: "xmark")
-                        .font(.system(size: 8, weight: .bold))
-                        .foregroundStyle(.secondary)
-                        .frame(width: 16, height: 16)
-                        .background(
-                            Circle()
-                                .fill(hoveringClose ? Color.primary.opacity(0.14) : Color.clear)
-                        )
-                        .contentShape(Circle())
-                }
-                .buttonStyle(.plain)
-                .onHover { hoveringClose = $0 }
-                .help("Close Tab")
-            } else if tab.isLoading {
-                // Static dot — a spinning ProgressView wakes a timer for every background tab.
+            if placement == .sidebar && showsClose {
+                closeButton
+            } else if placement == .sidebar && tab.isLoading {
                 Circle()
                     .fill(Color.accentColor)
                     .frame(width: 6, height: 6)
                     .frame(width: 16, height: 16)
             }
         }
-        .padding(.horizontal, compact ? 10 : 10)
-        .padding(.top, compact ? 8 : 8)
-        .padding(.bottom, compact ? (selected ? 9 : 7) : 8)
+        .padding(.horizontal, placement == .sidebar ? 8 : 8)
+        .padding(.vertical, placement == .sidebar ? 6 : 0)
         .frame(
-            minWidth: compact ? 112 : nil,
-            idealWidth: compact ? 184 : nil,
-            maxWidth: compact ? 220 : .infinity,
+            maxWidth: placement == .sidebar ? .infinity : nil,
+            minHeight: placement == .sidebar ? 28 : 32,
             alignment: .leading
         )
         .background(tabBackground)
@@ -636,12 +975,24 @@ private struct ChromeTab: View {
             }
             Button("Close Tab", action: onClose)
             Button("Close Other Tabs", action: onCloseOthers)
-            if compact {
+            if placement == .top {
                 Button("Close Tabs to the Right", action: onCloseToRight)
             }
         }
-        .animation(.easeOut(duration: 0.12), value: selected)
-        .animation(.easeOut(duration: 0.12), value: hovered)
+    }
+
+    private var closeButton: some View {
+        Button(action: onClose) {
+            Image(systemName: "xmark")
+                .font(.system(size: 8, weight: .bold))
+                .foregroundStyle(palette.secondaryLabel)
+                .frame(width: 16, height: 16)
+                .background(Circle().fill(hoveringClose ? palette.hover : Color.clear))
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hoveringClose = $0 }
+        .help("Close Tab")
     }
 
     private var tabHelp: String {
@@ -653,89 +1004,14 @@ private struct ChromeTab: View {
     }
 
     @ViewBuilder
-    private var favicon: some View {
-        if tab.page == .history {
-            Image(systemName: "clock")
-                .font(.system(size: 11))
-                .foregroundStyle(.secondary)
-                .frame(width: 16, height: 16)
-        } else if let image = favicons.images[tab.id] {
-            Image(nsImage: image)
-                .resizable()
-                .interpolation(.medium)
-                .frame(width: 16, height: 16)
-                .clipShape(RoundedRectangle(cornerRadius: 3, style: .continuous))
-        } else if tab.isPrivate && tab.url == nil {
-            Image(systemName: "eye.slash")
-                .font(.system(size: 10, weight: .semibold))
-                .foregroundStyle(.secondary)
-                .frame(width: 16, height: 16)
-                .help("Private tab")
-        } else if let host = tab.url?.host, let letter = host.first {
-            Text(String(letter).uppercased())
-                .font(.system(size: 9, weight: .bold, design: .rounded))
-                .foregroundStyle(.white)
-                .frame(width: 16, height: 16)
-                .background(Circle().fill(faviconColor(for: host)))
-        } else if tab.isPrivate {
-            Image(systemName: "eye.slash")
-                .font(.system(size: 10, weight: .semibold))
-                .foregroundStyle(.secondary)
-                .frame(width: 16, height: 16)
-        } else {
-            Image(systemName: "globe")
-                .font(.system(size: 11))
-                .foregroundStyle(.secondary)
-                .frame(width: 16, height: 16)
-        }
-    }
-
-    @ViewBuilder
     private var tabBackground: some View {
-        if compact {
-            // Flush selected tab into the toolbar — Chrome’s signature strip cue.
-            let shape = UnevenRoundedRectangle(
-                topLeadingRadius: 8,
-                bottomLeadingRadius: 0,
-                bottomTrailingRadius: 0,
-                topTrailingRadius: 8,
-                style: .continuous
-            )
-            if selected {
-                shape
-                    .fill(ChromeTheme.activeTabFill)
-                    .shadow(color: Color.black.opacity(0.04), radius: 0.5, y: -0.5)
-                    .overlay(alignment: .bottom) {
-                        // Cover the strip hairline so the active tab reads as part of the toolbar.
-                        Rectangle()
-                            .fill(ChromeTheme.activeTabFill)
-                            .frame(height: 1)
-                            .offset(y: 1)
-                    }
-            } else if hovered {
-                shape.fill(ChromeTheme.inactiveTabHover)
-            } else {
-                shape.fill(Color.clear)
-            }
+        let shape = RoundedRectangle(cornerRadius: placement == .sidebar ? 7 : 7, style: .continuous)
+        if selected && placement == .sidebar {
+            shape.fill(palette.highlight)
+        } else if hovered {
+            shape.fill(palette.hover)
         } else {
-            let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
-            if selected {
-                shape.fill(ChromeTheme.activeTabFill)
-            } else if hovered {
-                shape.fill(ChromeTheme.inactiveTabHover)
-            } else {
-                shape.fill(Color.clear)
-            }
+            shape.fill(Color.clear)
         }
-    }
-
-    /// Cheap deterministic hue — no network favicon fetch, keeps memory flat.
-    private func faviconColor(for host: String) -> Color {
-        var hash: UInt64 = 5381
-        for byte in host.utf8 {
-            hash = ((hash << 5) &+ hash) &+ UInt64(byte)
-        }
-        let hue = Double(hash % 360) / 360.0
-        return Color(hue: hue, saturation: 0.48, brightness: 0.72)
     }
 }

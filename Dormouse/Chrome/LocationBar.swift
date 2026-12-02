@@ -1,23 +1,70 @@
 import AppKit
 import SwiftUI
 
+/// Where the address field sits. Compact mode draws it inside the active tab.
+/// The sidebar layout keeps back/forward beside a standalone field.
+enum LocationBarStyle {
+    case standalone
+    case embedded
+}
+
+/// Suggestion state lives outside the field so the list can float over the page
+/// instead of resizing the web view on every keystroke.
+@MainActor
+final class OmniboxPresenter: ObservableObject {
+    @Published var suggestions: [HistoryMatch] = []
+    @Published var highlight: Int?
+    @Published var query: String = ""
+    @Published var showsSearch = false
+    @Published var isFocused = false
+    @Published var pendingChoice: HistoryMatch?
+    @Published var submitRequested = false
+
+    var isOpen: Bool { showsSearch || !suggestions.isEmpty }
+
+    func resetList() {
+        if !suggestions.isEmpty { suggestions = [] }
+        if highlight != nil { highlight = nil }
+        if !query.isEmpty { query = "" }
+        if showsSearch { showsSearch = false }
+    }
+}
+
+struct OmniboxFieldFrameKey: PreferenceKey {
+    static var defaultValue: CGRect = .zero
+    static func reduce(value: inout CGRect, nextValue: () -> CGRect) {
+        let next = nextValue()
+        if next.width > 1, next.height > 1 {
+            value = next
+        }
+    }
+}
+
 struct LocationBar: View {
     @ObservedObject var tabs: TabManager
+    @ObservedObject var presenter: OmniboxPresenter
+    var style: LocationBarStyle = .standalone
+    var palette: ChromePalette = .standard
     @ObservedObject private var preferences = BrowserPreferences.shared
     @FocusState private var focused: Bool
     @State private var draft: String = ""
     @State private var hoveringOmnibox = false
     @State private var suggestions: [HistoryMatch] = []
-    @State private var highlightedSuggestion: Int?
+    /// The tab is created before this field exists, so the launch-time focus
+    /// notification is missed. Claim it once the new-tab page has settled.
+    @State private var pendingNewTabFocus = true
 
     var body: some View {
-        HStack(alignment: .top, spacing: 2) {
-            navButtons
-            VStack(alignment: .leading, spacing: 4) {
-                omnibox
-                if !suggestions.isEmpty {
-                    suggestionList
-                }
+        HStack(alignment: .center, spacing: 2) {
+            if style == .standalone {
+                navButtons
+            }
+            omnibox
+                .frame(maxWidth: .infinity)
+        }
+        .onAppear {
+            if presenter.isFocused != focused {
+                presenter.isFocused = focused
             }
         }
     }
@@ -27,7 +74,10 @@ struct LocationBar: View {
             ChromeIconButton(
                 systemName: "chevron.left",
                 help: "Back (⌘[)",
-                disabled: !(tabs.activeTab?.canGoBack ?? false)
+                disabled: !(tabs.activeTab?.canGoBack ?? false),
+                foreground: palette.secondaryLabel,
+                disabledForeground: palette.tertiaryLabel,
+                hoverFill: palette.hover
             ) {
                 tabs.goBack()
             }
@@ -35,61 +85,42 @@ struct LocationBar: View {
             ChromeIconButton(
                 systemName: "chevron.right",
                 help: "Forward (⌘])",
-                disabled: !(tabs.activeTab?.canGoForward ?? false)
+                disabled: !(tabs.activeTab?.canGoForward ?? false),
+                foreground: palette.secondaryLabel,
+                disabledForeground: palette.tertiaryLabel,
+                hoverFill: palette.hover
             ) {
                 tabs.goForward()
-            }
-
-            ChromeIconButton(
-                systemName: tabs.activeTab?.isLoading == true ? "xmark" : "arrow.clockwise",
-                help: tabs.activeTab?.isLoading == true ? "Stop" : "Reload (⌘R)",
-                disabled: tabs.activeTab?.page == .history
-            ) {
-                if tabs.activeTab?.isLoading == true {
-                    tabs.stopLoading()
-                } else {
-                    tabs.reload()
-                }
-            }
-
-            ChromeIconButton(
-                systemName: "house",
-                help: "Home"
-            ) {
-                tabs.goHome()
             }
         }
     }
 
     private var omnibox: some View {
-        HStack(spacing: 8) {
-            securityGlyph
+        HStack(spacing: 6) {
+            if let glyph = fieldGlyph {
+                glyphView(glyph)
+            }
 
             ZStack(alignment: .leading) {
-                // Chrome: dim path while idle; TextField stays for editing/focus.
                 if !focused, tabs.activeTab?.url != nil, !draft.isEmpty {
                     idleURLLabel
                         .allowsHitTesting(false)
                 }
+                if draft.isEmpty {
+                    Text(placeholder)
+                        .font(.system(size: 13))
+                        .foregroundStyle(palette.tertiaryLabel)
+                        .lineLimit(1)
+                        .allowsHitTesting(false)
+                }
 
-                TextField(placeholder, text: $draft)
+                TextField("", text: $draft)
                     .textFieldStyle(.plain)
                     .font(.system(size: 13))
                     .focused($focused)
-                    .foregroundStyle(focused || tabs.activeTab?.url == nil ? Color.primary : Color.clear)
-                    .onSubmit {
-                        if let index = highlightedSuggestion, suggestions.indices.contains(index) {
-                            choose(suggestions[index])
-                        } else {
-                            tabs.navigateActive(to: draft)
-                            focused = false
-                            suggestions = []
-                            highlightedSuggestion = nil
-                            DispatchQueue.main.async {
-                                tabs.activeWebView()?.window?.makeFirstResponder(tabs.activeWebView())
-                            }
-                        }
-                    }
+                    .focusEffectDisabled()
+                    .foregroundStyle(fieldTextColor)
+                    .onSubmit(commit)
                     .onKeyPress(keys: [.downArrow, .upArrow]) { press in
                         moveHighlight(press.key == .downArrow ? 1 : -1)
                     }
@@ -101,10 +132,10 @@ struct LocationBar: View {
                 } label: {
                     Text("\(Int((zoom * 100).rounded()))%")
                         .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(palette.secondaryLabel)
                         .padding(.horizontal, 6)
                         .padding(.vertical, 2)
-                        .background(Capsule().fill(Color.primary.opacity(0.08)))
+                        .background(Capsule().fill(palette.hover))
                 }
                 .buttonStyle(.plain)
                 .help("Actual size (⌘0)")
@@ -116,7 +147,7 @@ struct LocationBar: View {
                 } label: {
                     Image(systemName: "xmark.circle.fill")
                         .font(.system(size: 12))
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(palette.tertiaryLabel)
                 }
                 .buttonStyle(.plain)
                 .help("Clear")
@@ -126,22 +157,18 @@ struct LocationBar: View {
                 } label: {
                     Image(systemName: "doc.on.doc")
                         .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(palette.tertiaryLabel)
                 }
                 .buttonStyle(.plain)
                 .help("Copy URL (⌘⇧C)")
             }
+
+            reloadButton
         }
-        .padding(.horizontal, 11)
-        .padding(.vertical, 6)
-        .background(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(ChromeTheme.omniboxFill)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .strokeBorder(omniboxBorder, lineWidth: focused ? 1.5 : 1)
-                )
-        )
+        .padding(.leading, style == .embedded ? 2 : 10)
+        .padding(.trailing, 3)
+        .frame(height: 32)
+        .background(fieldChrome)
         .onHover { hoveringOmnibox = $0 }
         .onChange(of: tabs.activeTabID) { _, _ in
             syncFromActiveTab()
@@ -154,32 +181,59 @@ struct LocationBar: View {
             refreshSuggestions()
         }
         .onChange(of: draft) { _, _ in
-            highlightedSuggestion = nil
+            if presenter.highlight != nil {
+                presenter.highlight = nil
+            }
             refreshSuggestions()
         }
         .onChange(of: focused) { _, isFocused in
+            if presenter.isFocused != isFocused {
+                presenter.isFocused = isFocused
+            }
             if isFocused {
-                // Chrome omnibox: expand to full URL and select-all for quick replace.
                 draft = LocationResolver.editingString(for: tabs.activeTab?.url)
                 selectAllInFieldEditor()
+                refreshSuggestions()
             } else {
-                syncFromActiveTab()
-                suggestions = []
-                highlightedSuggestion = nil
+                // Resigning first responder happens before the suggestion click.
+                // Leave the list up for one turn so the row can receive it.
+                DispatchQueue.main.async {
+                    guard !focused else { return }
+                    syncFromActiveTab()
+                    suggestions = []
+                    presenter.resetList()
+                }
             }
         }
-        .onAppear { syncFromActiveTab() }
+        .onChange(of: presenter.pendingChoice) { _, match in
+            guard let match else { return }
+            presenter.pendingChoice = nil
+            choose(match)
+        }
+        .onChange(of: presenter.submitRequested) { _, requested in
+            guard requested else { return }
+            presenter.submitRequested = false
+            submitDraft()
+        }
+        .onAppear {
+            syncFromActiveTab()
+            claimNewTabFocusIfNeeded()
+        }
+        .onChange(of: tabs.activeTab?.isLoading) { _, _ in
+            claimNewTabFocusIfNeeded()
+        }
         .onExitCommand {
             if focused {
                 focused = false
                 syncFromActiveTab()
+                suggestions = []
+                presenter.resetList()
                 DispatchQueue.main.async {
                     tabs.activeWebView()?.window?.makeFirstResponder(tabs.activeWebView())
                 }
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: .dormouseFocusLocationBar)) { note in
-            // Only the focused window's omnibox should react.
             if let manager = note.object as? TabManager, manager !== tabs { return }
             if note.object == nil, FocusedBrowser.tabs !== tabs { return }
             focused = true
@@ -188,101 +242,124 @@ struct LocationBar: View {
         }
     }
 
+    private var reloadButton: some View {
+        ChromeIconButton(
+            systemName: tabs.activeTab?.isLoading == true ? "xmark" : "arrow.clockwise",
+            help: tabs.activeTab?.isLoading == true ? "Stop" : "Reload (⌘R)",
+            disabled: tabs.activeTab?.page == .history,
+            foreground: palette.secondaryLabel,
+            disabledForeground: palette.tertiaryLabel,
+            hoverFill: palette.hover
+        ) {
+            if tabs.activeTab?.isLoading == true {
+                tabs.stopLoading()
+            } else {
+                tabs.reload()
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var fieldChrome: some View {
+        if style == .standalone {
+            let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
+            shape
+                .fill(focused ? palette.fieldFocused : palette.field)
+                .overlay(
+                    shape.strokeBorder(
+                        focused ? Color.accentColor.opacity(0.9) : palette.fieldStroke,
+                        lineWidth: focused ? 1.5 : 1
+                    )
+                )
+                .background(OmniboxFrameReporter())
+        }
+    }
+
+    private var fieldTextColor: Color {
+        if focused || tabs.activeTab?.url == nil {
+            return palette.label
+        }
+        return .clear
+    }
+
     private var idleURLLabel: some View {
         let parts = LocationResolver.displayParts(for: tabs.activeTab?.url)
         return HStack(spacing: 0) {
             Text(parts.host)
-                .foregroundStyle(.primary)
+                .foregroundStyle(palette.label)
+                .layoutPriority(1)
             Text(parts.path)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(palette.secondaryLabel)
+                .layoutPriority(0)
         }
         .font(.system(size: 13))
         .lineLimit(1)
         .truncationMode(.tail)
     }
 
-    private var omniboxBorder: Color {
-        if focused { return ChromeTheme.omniboxFocusedStroke }
-        if tabs.activeTab?.isPrivate == true { return ChromeTheme.privateAccent.opacity(0.45) }
-        return Color.primary.opacity(0.06)
-    }
-
     private var placeholder: String {
         if draft.hasPrefix("!") {
             return "Bang search — e.g. !g cats"
         }
-        return "Search \(preferences.searchEngine.title) or type a URL"
+        return "Search or enter website name"
+    }
+
+    private enum FieldGlyph {
+        case search, bang, secure, insecure, other
+    }
+
+    /// Embedded tabs already show a site icon. The lock stays in the standalone
+    /// field, where there is no favicon beside the URL.
+    private var fieldGlyph: FieldGlyph? {
+        if tabs.activeTab?.page == .history { return nil }
+        let trimmed = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        if focused && trimmed.isEmpty { return .search }
+        if focused && draft.hasPrefix("!") { return .bang }
+        let url = tabs.activeTab?.url
+        if url == nil { return .search }
+        switch url?.scheme?.lowercased() {
+        case "http":
+            return .insecure
+        case "https":
+            return style == .standalone ? .secure : nil
+        default:
+            return style == .standalone ? .other : nil
+        }
     }
 
     @ViewBuilder
-    private var securityGlyph: some View {
-        let url = tabs.activeTab?.url
-        if focused && draft.hasPrefix("!") {
+    private func glyphView(_ glyph: FieldGlyph) -> some View {
+        switch glyph {
+        case .bang:
             Image(systemName: "sparkle")
                 .font(.system(size: 11, weight: .semibold))
                 .foregroundStyle(Color.accentColor)
                 .help("Bang shortcut")
-        } else if url == nil {
+        case .search:
             Image(systemName: "magnifyingglass")
                 .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(.secondary)
-        } else if url?.scheme?.lowercased() == "https" {
+                .foregroundStyle(palette.secondaryLabel)
+        case .secure:
             Image(systemName: "lock.fill")
                 .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(palette.secondaryLabel)
                 .help("Connection is secure")
-        } else if url?.scheme?.lowercased() == "http" {
+        case .insecure:
             Image(systemName: "exclamationmark.triangle.fill")
                 .font(.system(size: 11))
                 .foregroundStyle(.orange)
                 .help("Not secure")
-        } else {
+        case .other:
             Image(systemName: "globe")
                 .font(.system(size: 12))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(palette.secondaryLabel)
         }
-    }
-
-    private var suggestionList: some View {
-        VStack(spacing: 0) {
-            ForEach(Array(suggestions.enumerated()), id: \.element.id) { index, match in
-                Button {
-                    choose(match)
-                } label: {
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(match.title)
-                            .font(.system(size: 13))
-                            .foregroundStyle(.primary)
-                            .lineLimit(1)
-                        Text(match.detail)
-                            .font(.system(size: 11))
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
-                    .background(index == highlightedSuggestion ? Color.accentColor.opacity(0.16) : Color.clear)
-                }
-                .buttonStyle(.plain)
-                .onHover { inside in
-                    if inside { highlightedSuggestion = index }
-                }
-            }
-        }
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .strokeBorder(Color.primary.opacity(0.08))
-        )
-        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func refreshSuggestions() {
         let trimmed = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         let next: [HistoryMatch]
-        if focused, !trimmed.isEmpty, tabs.activeTab?.isPrivate != true {
+        if focused, !trimmed.isEmpty, !trimmed.hasPrefix("!"), tabs.activeTab?.isPrivate != true {
             next = SessionHistory.shared.suggestions(matching: trimmed)
         } else {
             next = []
@@ -290,32 +367,72 @@ struct LocationBar: View {
         if next != suggestions {
             suggestions = next
         }
-        if let index = highlightedSuggestion, !next.indices.contains(index) {
-            highlightedSuggestion = nil
+        let showSearch = focused && !trimmed.isEmpty && !trimmed.hasPrefix("!")
+        if presenter.suggestions != next {
+            presenter.suggestions = next
+        }
+        if presenter.query != trimmed {
+            presenter.query = trimmed
+        }
+        if presenter.showsSearch != showSearch {
+            presenter.showsSearch = showSearch
+        }
+        if let index = presenter.highlight, index >= 0, !next.indices.contains(index) {
+            presenter.highlight = nil
         }
     }
 
-    private func moveHighlight(_ delta: Int) -> KeyPress.Result {
-        guard !suggestions.isEmpty else { return .ignored }
-        if delta > 0 {
-            if let current = highlightedSuggestion {
-                highlightedSuggestion = min(suggestions.count - 1, current + 1)
-            } else {
-                highlightedSuggestion = 0
-            }
-        } else if let current = highlightedSuggestion {
-            highlightedSuggestion = current == 0 ? nil : current - 1
-        } else {
-            // Nothing is highlighted yet. Let the caret move instead of swallowing Up.
-            return .ignored
+    /// Highlight slots: -1 is the search row, then each history match.
+    private var highlightSlots: [Int] {
+        if presenter.showsSearch {
+            return [-1] + Array(suggestions.indices)
         }
-        return .handled
+        return Array(suggestions.indices)
+    }
+
+    private func moveHighlight(_ delta: Int) -> KeyPress.Result {
+        let slots = highlightSlots
+        guard !slots.isEmpty else { return .ignored }
+        if delta > 0 {
+            if let current = presenter.highlight, let index = slots.firstIndex(of: current) {
+                presenter.highlight = slots[min(slots.count - 1, index + 1)]
+            } else {
+                presenter.highlight = slots[0]
+            }
+            return .handled
+        }
+        if let current = presenter.highlight, let index = slots.firstIndex(of: current) {
+            presenter.highlight = index == 0 ? nil : slots[index - 1]
+            return .handled
+        }
+        return .ignored
+    }
+
+    private func commit() {
+        if presenter.highlight == -1 {
+            submitDraft()
+        } else if let index = presenter.highlight, suggestions.indices.contains(index) {
+            choose(suggestions[index])
+        } else {
+            submitDraft()
+        }
+    }
+
+    private func submitDraft() {
+        let target = draft
+        suggestions = []
+        presenter.resetList()
+        focused = false
+        tabs.navigateActive(to: target)
+        DispatchQueue.main.async {
+            tabs.activeWebView()?.window?.makeFirstResponder(tabs.activeWebView())
+        }
     }
 
     private func choose(_ match: HistoryMatch) {
         let target = match.url.absoluteString
         suggestions = []
-        highlightedSuggestion = nil
+        presenter.resetList()
         focused = false
         draft = LocationResolver.displayString(for: match.url)
         tabs.navigateActive(to: target)
@@ -328,6 +445,24 @@ struct LocationBar: View {
         draft = LocationResolver.displayString(for: tabs.activeTab?.url)
     }
 
+    private func claimNewTabFocusIfNeeded() {
+        guard pendingNewTabFocus else { return }
+        guard tabs.activeTab?.page == .web, tabs.activeTab?.url == nil else {
+            pendingNewTabFocus = false
+            return
+        }
+        guard tabs.activeTab?.isLoading != true else { return }
+        pendingNewTabFocus = false
+        focused = true
+        selectAllInFieldEditor()
+        // WebKit takes first responder when the local start page commits.
+        DispatchQueue.main.async {
+            guard tabs.activeTab?.page == .web, tabs.activeTab?.url == nil else { return }
+            focused = true
+            selectAllInFieldEditor()
+        }
+    }
+
     private func selectAllInFieldEditor() {
         DispatchQueue.main.async {
             guard focused else { return }
@@ -336,8 +471,104 @@ struct LocationBar: View {
     }
 }
 
-/// Thin Chrome-style navigation progress under the toolbar.
-/// Observes only the active tab's load state, so progress ticks don't redraw the web view.
+struct OmniboxFrameReporter: View {
+    var body: some View {
+        GeometryReader { geo in
+            Color.clear.preference(
+                key: OmniboxFieldFrameKey.self,
+                value: geo.frame(in: .named("browserChrome"))
+            )
+        }
+    }
+}
+
+/// Floating address-bar results. Flat fill — a material would re-blur the page while typing.
+struct OmniboxSuggestionPanel: View {
+    @ObservedObject var presenter: OmniboxPresenter
+    var palette: ChromePalette
+    @ObservedObject private var preferences = BrowserPreferences.shared
+
+    var body: some View {
+        VStack(spacing: 1) {
+            if presenter.showsSearch {
+                rowButton(selected: presenter.highlight == -1) {
+                    presenter.highlight = -1
+                    presenter.submitRequested = true
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "magnifyingglass")
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(palette.secondaryLabel)
+                            .frame(width: 16, height: 16)
+                        (Text("Search \(preferences.searchEngine.title) for ")
+                            + Text(presenter.query).fontWeight(.semibold))
+                            .font(.system(size: 13))
+                            .foregroundStyle(palette.label)
+                            .lineLimit(1)
+                        Spacer(minLength: 0)
+                    }
+                }
+                .onHover { inside in
+                    if inside { presenter.highlight = -1 }
+                }
+            }
+
+            ForEach(Array(presenter.suggestions.enumerated()), id: \.element.id) { index, match in
+                rowButton(selected: presenter.highlight == index) {
+                    presenter.pendingChoice = match
+                } label: {
+                    HStack(spacing: 8) {
+                        ChromeMonogram(host: match.host, size: 16)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(match.title)
+                                .font(.system(size: 13))
+                                .foregroundStyle(palette.label)
+                                .lineLimit(1)
+                            Text(match.detail)
+                                .font(.system(size: 11))
+                                .foregroundStyle(palette.secondaryLabel)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                        }
+                        Spacer(minLength: 0)
+                    }
+                }
+                .onHover { inside in
+                    if inside { presenter.highlight = index }
+                }
+            }
+        }
+        .padding(4)
+        .background(palette.panel, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(palette.separator, lineWidth: 1)
+        )
+        .shadow(color: Color.black.opacity(palette.isPrivate ? 0.35 : 0.16), radius: 14, y: 6)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func rowButton<Label: View>(
+        selected: Bool,
+        action: @escaping () -> Void,
+        @ViewBuilder label: () -> Label
+    ) -> some View {
+        Button(action: action) {
+            label()
+                .padding(.horizontal, 8)
+                .padding(.vertical, 6)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(selected ? palette.highlight : Color.clear)
+                )
+                .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+/// Thin navigation progress drawn on the toolbar hairline so it doesn't push the page down.
 struct NavigationProgressBar: View {
     @ObservedObject var tabs: TabManager
 
@@ -370,15 +601,14 @@ private struct ProgressTrack: View {
         }
         .frame(height: 2)
         .animation(.linear(duration: 0.08), value: state.model.progress)
-        .animation(.easeOut(duration: 0.25), value: visible)
+        .animation(.easeOut(duration: 0.2), value: visible)
         .onChange(of: state.model.isLoading) { _, loading in
             if loading {
                 visible = true
             } else if state.model.progress >= 1 {
-                // Hold the completed bar briefly, then fade away.
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.22) {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) {
                     if !state.model.isLoading {
-                        withAnimation(.easeOut(duration: 0.25)) {
+                        withAnimation(.easeOut(duration: 0.2)) {
                             visible = false
                         }
                     }
