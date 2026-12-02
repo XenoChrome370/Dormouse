@@ -716,17 +716,18 @@ final class TabManager: ObservableObject {
     }
 
     private func loadStartPage(_ webView: WKWebView, isPrivate: Bool, replace: Bool = false) {
+        let engine = BrowserPreferences.shared.searchEngine.title
         // `loadFileURL` pushes a back-forward entry. Reloading the page that is
-        // already showing does not.
+        // already showing does not, and still picks up favorites or history
+        // written into the file since the last load.
         if replace, let url = webView.url, StartPage.isResourceURL(url) {
-            webView.reload()
-            return
+            let file = StartPage.prepare(searchEngineName: engine, isPrivate: isPrivate)
+            if url.lastPathComponent == file.lastPathComponent {
+                webView.reloadFromOrigin()
+                return
+            }
         }
-        StartPage.load(
-            into: webView,
-            searchEngineName: BrowserPreferences.shared.searchEngine.title,
-            isPrivate: isPrivate
-        )
+        StartPage.load(into: webView, searchEngineName: engine, isPrivate: isPrivate)
     }
 
     private func visibleTabIDs() -> Set<UUID> {
@@ -1528,6 +1529,17 @@ extension WebViewNavigator: WKScriptMessageHandler {
             guard let pageURL else { return }
             let allowed = StartPage.isResourceURL(pageURL) || InternalPage.isErrorDocument(pageURL)
             guard allowed else { return }
+
+            // Cmd-click / middle-click on a start-page shortcut. The error page
+            // cannot open tabs this way.
+            if query.hasPrefix(StartPage.newTabPrefix) {
+                guard StartPage.isResourceURL(pageURL) else { return }
+                let raw = String(query.dropFirst(StartPage.newTabPrefix.count))
+                guard case .url(let destination) = LocationResolver.resolve(raw) else { return }
+                let isPrivate = self.tabManager?.tab(for: self.tabID)?.isPrivate ?? false
+                self.tabManager?.newTab(privateBrowsing: isPrivate, url: destination, focusOmnibox: false)
+                return
+            }
 
             switch query {
             case "__dormouse_reload__":

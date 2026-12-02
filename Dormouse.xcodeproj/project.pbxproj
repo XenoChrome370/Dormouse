@@ -18,7 +18,6 @@
 		394BD87DFA0F7BE90F680574 /* ContentRuleStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 41D86641292619A72DF5A452 /* ContentRuleStore.swift */; };
 		3B49ED28C0E7808DFF33A841 /* WebKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = B38CD1E4CECF9AAC800E7A4E /* WebKit.framework */; };
 		3ED66CE1FB87F455523D147B /* FindBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = ADA2200D1F3FC869DC553DFF /* FindBar.swift */; };
-		C8E4A17B2F6D4A90B1C3E5D7 /* FavoritesBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = D9F5B28C307E5BA1C2D4F6E8 /* FavoritesBar.swift */; };
 		57E10379A16630A96AD0A552 /* AppIcon.icon in Resources */ = {isa = PBXBuildFile; fileRef = 9907E7F564F32F33FE7327F1 /* AppIcon.icon */; };
 		69E92E2962B0313B5C5254A5 /* TabManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = F68F9408921329F3DE1EDE07 /* TabManager.swift */; };
 		7D66AF01E0712687985A027C /* SessionHistory.swift in Sources */ = {isa = PBXBuildFile; fileRef = 14EEFDFA62337A6B2FB3E961 /* SessionHistory.swift */; };
@@ -26,6 +25,7 @@
 		A8307BC5B5D380A7891439EF /* Combine.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 1D2346513CE0D59FA667F4A1 /* Combine.framework */; };
 		BAF59E93B80157EE9EC5D71A /* BrowserView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E666488E5D829D7B1FDB5AFE /* BrowserView.swift */; };
 		C42E8DD5CD12B9CA60FD5917 /* LocationBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = 58E4C9C97BEB3C623B312A91 /* LocationBar.swift */; };
+		C8E4A17B2F6D4A90B1C3E5D7 /* FavoritesBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = D9F5B28C307E5BA1C2D4F6E8 /* FavoritesBar.swift */; };
 		D9DF047E683FB06206DE25AB /* TabBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = 64A83345311FEA01F7B952F0 /* TabBar.swift */; };
 		E387278EAA50F0483BC65BE1 /* BrowserPreferences.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D3D6611D12865543628E6A1 /* BrowserPreferences.swift */; };
 		E8530C030ECBB6ED3D32FADA /* FocusedBrowser.swift in Sources */ = {isa = PBXBuildFile; fileRef = B5DDD57925E572D5F2D15987 /* FocusedBrowser.swift */; };
@@ -57,13 +57,13 @@
 		9E0BC5499686830644CA3FB1 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		ACE737EA8B4BA78DB03EAC3B /* FaviconStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FaviconStore.swift; sourceTree = "<group>"; };
 		ADA2200D1F3FC869DC553DFF /* FindBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FindBar.swift; sourceTree = "<group>"; };
-		D9F5B28C307E5BA1C2D4F6E8 /* FavoritesBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FavoritesBar.swift; sourceTree = "<group>"; };
 		B38CD1E4CECF9AAC800E7A4E /* WebKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = WebKit.framework; path = System/Library/Frameworks/WebKit.framework; sourceTree = SDKROOT; };
 		B5DDD57925E572D5F2D15987 /* FocusedBrowser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FocusedBrowser.swift; sourceTree = "<group>"; };
 		C62D357F5853819AA8F59EA5 /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
 		CB2DEFB7086FA8EB464DA329 /* PageConfiguration.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PageConfiguration.swift; sourceTree = "<group>"; };
 		CE109DFCEF455AD3B4DBFAAB /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		D4A12896AFFD43FFF1978A13 /* StartPage */ = {isa = PBXFileReference; lastKnownFileType = folder; name = StartPage; path = Dormouse/Resources/StartPage; sourceTree = SOURCE_ROOT; };
+		D9F5B28C307E5BA1C2D4F6E8 /* FavoritesBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FavoritesBar.swift; sourceTree = "<group>"; };
 		E666488E5D829D7B1FDB5AFE /* BrowserView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrowserView.swift; sourceTree = "<group>"; };
 		E74ACFBD90CDA1F70A7C16D6 /* StartPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StartPage.swift; sourceTree = "<group>"; };
 		F68F9408921329F3DE1EDE07 /* TabManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TabManager.swift; sourceTree = "<group>"; };
@@ -284,7 +284,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = Dormouse/Dormouse.entitlements;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 1;
+				CURRENT_PROJECT_VERSION = 104;
 				ENABLE_PREVIEWS = YES;
 				GENERATED_INFO_PLIST_FILE = NO;
 				INFOPLIST_FILE = Dormouse/Info.plist;
@@ -304,7 +304,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = Dormouse/Dormouse.entitlements;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 1;
+				CURRENT_PROJECT_VERSION = 104;
 				ENABLE_PREVIEWS = YES;
 				GENERATED_INFO_PLIST_FILE = NO;
 				INFOPLIST_FILE = Dormouse/Info.plist;

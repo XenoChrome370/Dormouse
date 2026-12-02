@@ -364,6 +364,18 @@ final class BookmarkIcons: ObservableObject {
         return images[host]
     }
 
+    /// Saved favicon file for a favorite, if one exists. The start page copies
+    /// it beside its HTML; this does not fetch.
+    func iconFile(for url: URL) -> URL? {
+        guard let host = FaviconStore.hostKey(url),
+              let file = Self.fileURL(host: host),
+              FileManager.default.fileExists(atPath: file.path)
+        else { return nil }
+        let bytes = (try? FileManager.default.attributesOfItem(atPath: file.path)[.size] as? NSNumber)?.intValue ?? 0
+        guard bytes > 32, bytes <= 64_000 else { return nil }
+        return file
+    }
+
     func sync(_ pins: [PinnedShortcut]) {
         var hosts = Set<String>()
         var urls: [URL] = []
