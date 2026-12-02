@@ -38,7 +38,7 @@ Unloading idle background tabs is off by default. Turn it on in Settings → Per
 
 ### Favorites and history
 
-Favorites are a JSON file at `Application Support/Dormouse/favorites.json`, so they survive launches and stay separate from the visit log. The start page shows up to eight favorites and five recent pages.
+Favorites are a JSON file at `Application Support/Dormouse/favorites.json`, so they survive launches and stay separate from the visit log. The start page shows up to eight favorites.
 
 History is a per-launch, in-memory log. It never touches disk and private tabs are excluded. "Clear History…" in Settings → Performance empties it without changing favorites.
 

@@ -3,8 +3,7 @@ import WebKit
 
 /// New-tab page. Marks ship as PNGs under `Resources/StartPage`. Favorite icons
 /// are copied next to the HTML so the document stays small. The file is rewritten
-/// only when the search engine or favorites change. Recent pages are injected
-/// when the document loads and are not written to the cache.
+/// only when the search engine or favorites change.
 enum StartPage {
     /// Cmd-click and middle-click. The rest of the message is a query or URL.
     static let newTabPrefix = "__dormouse_tab__"
@@ -13,13 +12,11 @@ enum StartPage {
     static var directory: URL { workingDirectory }
 
     private static let favoriteLimit = 8
-    private static let recentLimit = 5
 
     /// Install the start page into `webView` (file URL + relative images).
     @MainActor
     static func load(into webView: WKWebView, searchEngineName: String, isPrivate: Bool) {
         let file = prepare(searchEngineName: searchEngineName, isPrivate: isPrivate)
-        installPageScripts(on: webView, isPrivate: isPrivate)
         webView.loadFileURL(file, allowingReadAccessTo: directory)
     }
 
@@ -48,20 +45,6 @@ enum StartPage {
             stamps[filename] = nil
         }
         return file
-    }
-
-    /// The status script, plus a document-end fill for Recent.
-    /// Replaces any previous fill so a second visit doesn't stack scripts.
-    /// Recent titles stay in the web view, not in the HTML file.
-    @MainActor
-    static func installPageScripts(on webView: WKWebView, isPrivate: Bool) {
-        let controller = webView.configuration.userContentController
-        controller.removeAllUserScripts()
-        controller.addUserScript(PageBridge.statusScript)
-        guard !isPrivate, let source = recentsScriptSource() else { return }
-        controller.addUserScript(
-            WKUserScript(source: source, injectionTime: .atDocumentEnd, forMainFrameOnly: true)
-        )
     }
 
     nonisolated static func isResourceURL(_ url: URL) -> Bool {
@@ -158,10 +141,8 @@ enum StartPage {
     private struct PageLink {
         var url: String
         var title: String
-        var detail: String
         var letter: String
         var color: String
-        var when: String
         var iconName: String?
         var iconSource: URL?
         var stamp: String
@@ -178,10 +159,8 @@ enum StartPage {
                 PageLink(
                     url: pin.url,
                     title: siteTitle(pin.title, host: host, fallback: pin.url),
-                    detail: "",
                     letter: monogramLetter(host),
                     color: monogramHex(host),
-                    when: "",
                     iconName: iconName(for: host),
                     iconSource: source,
                     stamp: source.map { fileStamp($0) } ?? "0"
@@ -191,67 +170,12 @@ enum StartPage {
         return favorites
     }
 
-    /// This launch only, skipping sites already shown as favorites. Not stored.
-    @MainActor
-    private static func collectRecents() -> [PageLink] {
-        let pinned = Set(BrowserPreferences.shared.pinnedShortcuts.map(\.url))
-        var recents: [PageLink] = []
-        for entry in SessionHistory.shared.entries {
-            if recents.count == recentLimit { break }
-            let key = entry.url.absoluteString
-            if pinned.contains(key) { continue }
-            let title = siteTitle(entry.title, host: entry.host, fallback: key)
-            let shown = displayHost(entry.host)
-            let detail = title.compare(shown, options: .caseInsensitive) == .orderedSame ? "" : shown
-            recents.append(
-                PageLink(
-                    url: key,
-                    title: title,
-                    detail: detail,
-                    letter: monogramLetter(entry.host),
-                    color: monogramHex(entry.host),
-                    when: entry.lastVisited.formatted(date: .omitted, time: .shortened),
-                    iconName: nil,
-                    iconSource: nil,
-                    stamp: ""
-                )
-            )
-        }
-        return recents
-    }
-
     private static func pageStamp(engine: String, isPrivate: Bool, favorites: [PageLink]) -> String {
         var parts = [engine, isPrivate ? "p" : "n"]
         for link in favorites {
             parts.append("f|\(link.url)|\(link.title)|\(link.stamp)")
         }
         return parts.joined(separator: "\n")
-    }
-
-    /// Runs at document end. No-ops on any page that isn't the new tab.
-    @MainActor
-    private static func recentsScriptSource() -> String? {
-        let html = recentsHTML(collectRecents())
-        guard !html.isEmpty, let literal = jsStringLiteral(html) else { return nil }
-        return """
-        (function(){
-          var slot = document.getElementById("recents");
-          if (!slot || slot.childElementCount) return;
-          slot.innerHTML = \(literal);
-          slot.hidden = false;
-        })();
-        """
-    }
-
-    /// A JavaScript string literal. JSON quoting keeps titles from breaking out of the script.
-    private static func jsStringLiteral(_ value: String) -> String? {
-        guard let data = try? JSONEncoder().encode(value),
-              var literal = String(data: data, encoding: .utf8)
-        else { return nil }
-        literal = literal
-            .replacingOccurrences(of: "\u{2028}", with: "\\u2028")
-            .replacingOccurrences(of: "\u{2029}", with: "\\u2029")
-        return literal
     }
 
     private static func render(
@@ -271,32 +195,19 @@ enum StartPage {
     private static func favoritesHTML(_ links: [PageLink], staged: Set<String>) -> String {
         guard !links.isEmpty else { return "" }
         let tiles = links.map { tileHTML($0, staged: staged) }.joined()
-        return "<section class=\"block\"><h2>Favorites</h2><div class=\"tiles\">\(tiles)</div></section>"
-    }
-
-    private static func recentsHTML(_ links: [PageLink]) -> String {
-        guard !links.isEmpty else { return "" }
-        let rows = links.map { rowHTML($0) }.joined()
-        return "<section class=\"block\"><h2>Recent</h2><div class=\"card\">\(rows)</div></section>"
+        return "<section class=\"tiles\" aria-label=\"Favorites\">\(tiles)</section>"
     }
 
     private static func tileHTML(_ link: PageLink, staged: Set<String>) -> String {
         let tip = escape(link.title) + "&#10;" + escape(link.url)
-        return "<button type=\"button\" class=\"tile\" data-go=\"\(escape(link.url))\" title=\"\(tip)\">\(glyphHTML(link, staged: staged, compact: false))<span class=\"name\">\(escape(link.title))</span></button>"
+        return "<button type=\"button\" class=\"tile\" data-go=\"\(escape(link.url))\" title=\"\(tip)\">\(glyphHTML(link, staged: staged))<span class=\"name\">\(escape(link.title))</span></button>"
     }
 
-    private static func rowHTML(_ link: PageLink) -> String {
-        let host = link.detail.isEmpty ? "" : "<span class=\"host\">\(escape(link.detail))</span>"
-        let tip = escape(link.title) + "&#10;" + escape(link.url)
-        return "<button type=\"button\" class=\"row\" data-go=\"\(escape(link.url))\" title=\"\(tip)\">\(glyphHTML(link, staged: [], compact: true))<span class=\"copy\"><span class=\"label\">\(escape(link.title))</span>\(host)</span><span class=\"when\">\(escape(link.when))</span></button>"
-    }
-
-    private static func glyphHTML(_ link: PageLink, staged: Set<String>, compact: Bool) -> String {
-        if !compact, let name = link.iconName, staged.contains(name) {
+    private static func glyphHTML(_ link: PageLink, staged: Set<String>) -> String {
+        if let name = link.iconName, staged.contains(name) {
             return "<span class=\"glyph\"><img src=\"icons/\(name).png\" alt=\"\" draggable=\"false\"></span>"
         }
-        let size = compact ? " sm" : ""
-        return "<span class=\"glyph mono\(size)\" style=\"background:\(link.color)\">\(escape(link.letter))</span>"
+        return "<span class=\"glyph mono\" style=\"background:\(link.color)\">\(escape(link.letter))</span>"
     }
 
     private static func escape(_ value: String) -> String {
@@ -402,46 +313,37 @@ enum StartPage {
 <style>
   :root {
     color-scheme: light dark;
-    --bg: #f5f5f7;
-    --glow: rgba(255, 255, 255, 0.92);
-    --fg: #1d1d1f;
-    --muted: rgba(60, 60, 67, 0.72);
-    --faint: rgba(60, 60, 67, 0.55);
+    --bg: #ffffff;
+    --fg: #202124;
+    --muted: #5f6368;
     --field: #ffffff;
-    --field-stroke: rgba(0, 0, 0, 0.10);
-    --field-stroke-hover: rgba(0, 0, 0, 0.18);
+    --field-hover: #ffffff;
+    --field-focus: #ffffff;
+    --icon: #9aa0a6;
+    --placeholder: #80868b;
+    --chip: #f1f3f4;
+    --chip-hover: #e8eaed;
+    --chip-press: #dadce0;
     --accent: #0c8f8a;
-    --accent-ring: rgba(12, 143, 138, 0.28);
-    --card: #ffffff;
-    --tile-stroke: rgba(0, 0, 0, 0.08);
-    --hover: rgba(0, 0, 0, 0.05);
-    --press: rgba(0, 0, 0, 0.08);
-    --pill: rgba(60, 60, 67, 0.78);
-    --pill-bg: rgba(0, 0, 0, 0.05);
-    --ground: rgba(0, 0, 0, 0.16);
-    --shadow: 0 1px 1px rgba(0, 0, 0, 0.04), 0 8px 24px rgba(0, 0, 0, 0.05);
+    --shadow: 0 1px 6px rgba(32, 33, 36, 0.28);
+    --shadow-hover: 0 1px 6px rgba(32, 33, 36, 0.28), 0 2px 8px rgba(32, 33, 36, 0.12);
+    --shadow-focus: 0 1px 6px rgba(32, 33, 36, 0.28), 0 2px 8px rgba(32, 33, 36, 0.16);
   }
 
   @media (prefers-color-scheme: dark) {
     :root {
-      --bg: #1c1c1e;
-      --glow: rgba(255, 255, 255, 0.05);
-      --fg: #f5f5f7;
-      --muted: rgba(235, 235, 245, 0.68);
-      --faint: rgba(235, 235, 245, 0.50);
-      --field: rgba(255, 255, 255, 0.08);
-      --field-stroke: rgba(255, 255, 255, 0.12);
-      --field-stroke-hover: rgba(255, 255, 255, 0.22);
+      --bg: #202124;
+      --fg: #e8eaed;
+      --muted: #9aa0a6;
+      --field: #303134;
+      --field-hover: #3c4043;
+      --field-focus: #3c4043;
+      --icon: #9aa0a6;
+      --placeholder: #9aa0a6;
       --accent: #7ee0db;
-      --accent-ring: rgba(126, 224, 219, 0.32);
-      --card: rgba(255, 255, 255, 0.06);
-      --tile-stroke: rgba(255, 255, 255, 0.10);
-      --hover: rgba(255, 255, 255, 0.07);
-      --press: rgba(255, 255, 255, 0.12);
-      --pill: rgba(235, 235, 245, 0.86);
-      --pill-bg: rgba(255, 255, 255, 0.08);
-      --ground: rgba(0, 0, 0, 0.55);
       --shadow: none;
+      --shadow-hover: none;
+      --shadow-focus: none;
     }
   }
 
@@ -454,66 +356,60 @@ enum StartPage {
 
   body {
     min-height: 100vh;
+    min-height: 100dvh;
     margin: 0;
     color: var(--fg);
-    background:
-      radial-gradient(880px 420px at 50% -40px, var(--glow), transparent 70%),
-      var(--bg);
-    font: 14px/1.4 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif;
+    background: var(--bg);
+    font: 13px/1.4 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif;
     -webkit-font-smoothing: antialiased;
   }
 
   /* On <html> so the canvas behind the page matches, including overscroll. */
   html.private {
     color-scheme: dark;
-    --bg: #1c1c1e;
-    --glow: rgba(126, 224, 219, 0.12);
-    --fg: #f5f5f7;
-    --muted: rgba(235, 235, 245, 0.68);
-    --faint: rgba(235, 235, 245, 0.50);
-    --field: rgba(255, 255, 255, 0.08);
-    --field-stroke: rgba(255, 255, 255, 0.12);
-    --field-stroke-hover: rgba(255, 255, 255, 0.22);
+    --bg: #202124;
+    --fg: #e8eaed;
+    --muted: #9aa0a6;
+    --field: #303134;
+    --field-hover: #3c4043;
+    --field-focus: #3c4043;
+    --icon: #9aa0a6;
+    --placeholder: #9aa0a6;
     --accent: #7ee0db;
-    --accent-ring: rgba(126, 224, 219, 0.32);
-    --card: rgba(255, 255, 255, 0.06);
-    --tile-stroke: rgba(255, 255, 255, 0.10);
-    --hover: rgba(255, 255, 255, 0.07);
-    --press: rgba(255, 255, 255, 0.12);
-    --pill: #f5f5f7;
-    --pill-bg: rgba(255, 255, 255, 0.08);
-    --ground: rgba(0, 0, 0, 0.55);
     --shadow: none;
+    --shadow-hover: none;
+    --shadow-focus: none;
   }
 
   main {
-    min-height: 100%;
+    min-height: 100vh;
+    min-height: 100dvh;
     display: flex;
-    flex-direction: column;
     align-items: center;
-    padding: clamp(36px, 11vh, 112px) 24px 48px;
+    justify-content: safe center;
+    padding: 48px 16px 14vh;
   }
 
   .column {
-    width: min(560px, 100%);
+    width: min(640px, 100%);
     display: flex;
     flex-direction: column;
     align-items: center;
-    container-type: inline-size;
   }
 
   .hero {
+    position: relative;
     display: flex;
     flex-direction: column;
     align-items: center;
-    margin-bottom: 22px;
+    margin-bottom: 24px;
     user-select: none;
     -webkit-user-select: none;
   }
 
   .mark-wrap {
     display: grid;
-    width: min(112px, 30vw);
+    width: min(120px, 32vw);
   }
 
   .mark {
@@ -524,20 +420,6 @@ enum StartPage {
     height: auto;
     display: block;
     -webkit-user-drag: none;
-  }
-
-  .mark-wrap::after {
-    content: "";
-    grid-area: 1 / 1;
-    align-self: end;
-    justify-self: center;
-    z-index: 0;
-    width: 54%;
-    height: 9px;
-    margin-bottom: 1px;
-    border-radius: 50%;
-    background: radial-gradient(closest-side, var(--ground), transparent);
-    pointer-events: none;
   }
 
   .mark.light { display: none; }
@@ -551,45 +433,41 @@ enum StartPage {
   html.private .mark.light { display: none; }
 
   h1 {
-    margin: 10px 0 0;
-    font-size: 17px;
-    font-weight: 600;
-    letter-spacing: -0.022em;
-    line-height: 1.15;
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    padding: 0;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    clip-path: inset(50%);
+    white-space: nowrap;
+    border: 0;
   }
 
   .meta {
     display: none;
+    flex-direction: column;
     align-items: center;
-    justify-content: center;
-    flex-wrap: wrap;
-    gap: 8px;
-    margin-top: 8px;
-    color: var(--faint);
-    font-size: 12px;
-    letter-spacing: -0.011em;
+    gap: 6px;
+    margin: 18px 0 4px;
+    text-align: center;
   }
 
   html.private .meta { display: flex; }
 
-  .pill {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    padding: 2px 8px 2px 7px;
-    border-radius: 999px;
-    background: var(--pill-bg);
-    color: var(--pill);
-    font-size: 11px;
-    font-weight: 600;
+  .meta-title {
+    font-size: 22px;
+    font-weight: 400;
+    letter-spacing: 0;
+    line-height: 1.2;
+    color: var(--fg);
   }
 
-  .pill i {
-    width: 6px;
-    height: 6px;
-    border-radius: 50%;
-    background: var(--accent);
-    display: block;
+  .meta-note {
+    font-size: 13px;
+    line-height: 1.4;
+    color: var(--muted);
   }
 
   form {
@@ -604,90 +482,62 @@ enum StartPage {
 
   .glass {
     position: absolute;
-    left: 14px;
+    left: 16px;
     top: 50%;
-    width: 16px;
-    height: 16px;
-    margin-top: -8px;
-    color: var(--faint);
+    width: 20px;
+    height: 20px;
+    margin-top: -10px;
+    color: var(--icon);
     pointer-events: none;
   }
-
-  .engine {
-    position: absolute;
-    right: 14px;
-    top: 50%;
-    transform: translateY(-50%);
-    color: var(--faint);
-    font-size: 12px;
-    font-weight: 600;
-    letter-spacing: -0.011em;
-    pointer-events: none;
-    user-select: none;
-    -webkit-user-select: none;
-  }
-
-  .field:focus-within .glass,
-  .field:focus-within .engine { color: var(--accent); }
-
-  .field.has-text .engine { visibility: hidden; }
 
   input {
     appearance: none;
     -webkit-appearance: none;
     width: 100%;
-    height: 44px;
+    height: 48px;
     margin: 0;
-    padding: 0 112px 0 40px;
-    border-radius: 12px;
-    border: 1px solid var(--field-stroke);
+    padding: 0 20px 0 48px;
+    border: 0;
+    border-radius: 24px;
     background: var(--field);
     box-shadow: var(--shadow);
     color: var(--fg);
-    font: 15px/1.2 -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
-    letter-spacing: -0.011em;
+    font: 16px/1.2 -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
+    letter-spacing: normal;
     outline: none;
     caret-color: var(--accent);
-    transition: border-color 0.12s ease, box-shadow 0.12s ease;
+    transition: background-color 0.12s ease, box-shadow 0.12s ease;
   }
 
-  .field.has-text input { padding-right: 16px; }
+  input::placeholder { color: var(--placeholder); }
 
-  input::placeholder { color: var(--muted); }
-
-  input:hover { border-color: var(--field-stroke-hover); }
+  input:hover {
+    background: var(--field-hover);
+    box-shadow: var(--shadow-hover);
+  }
 
   input:focus,
   input:focus:hover {
-    border-color: var(--accent);
-    box-shadow: 0 0 0 4px var(--accent-ring);
+    background: var(--field-focus);
+    box-shadow: var(--shadow-focus);
   }
 
-  ::selection { background: var(--accent-ring); }
+  ::selection { background: color-mix(in srgb, var(--accent) 32%, transparent); }
 
   .below {
     width: 100%;
-    display: flex;
-    flex-direction: column;
-    gap: 26px;
-    margin-top: 30px;
+    margin-top: 32px;
   }
 
   .below:not(:has(> :not([hidden]))) { display: none; }
 
-  h2 {
-    margin: 0 6px 8px;
-    font-size: 13px;
-    font-weight: 600;
-    letter-spacing: -0.011em;
-    color: var(--muted);
-  }
-
   .tiles {
-    display: flex;
-    flex-wrap: wrap;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(72px, 80px));
     justify-content: center;
-    row-gap: 2px;
+    width: 100%;
+    row-gap: 12px;
   }
 
   button {
@@ -699,160 +549,90 @@ enum StartPage {
   }
 
   .tile {
-    width: 25%;
+    width: 100%;
     min-width: 0;
     display: flex;
     flex-direction: column;
     align-items: center;
-    gap: 7px;
+    gap: 8px;
     margin: 0;
-    padding: 8px 4px;
+    padding: 4px 4px 0;
     border: 0;
-    border-radius: 12px;
+    border-radius: 8px;
     background: transparent;
     text-align: center;
     user-select: none;
     -webkit-user-select: none;
   }
 
-  .tile:hover { background: var(--hover); }
-  .tile:active { background: var(--press); }
-
   .name {
     display: block;
     width: 100%;
-    padding: 0 2px;
     font-size: 12px;
-    line-height: 1.25;
-    letter-spacing: -0.011em;
-    color: var(--muted);
+    font-weight: 400;
+    line-height: 16px;
+    letter-spacing: 0;
+    color: var(--fg);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
   }
 
-  .tile:hover .name,
-  .tile:focus-visible .name { color: var(--fg); }
-
   .glyph {
-    width: 42px;
-    height: 42px;
-    border-radius: 12px;
-    border: 1px solid rgba(0, 0, 0, 0.08);
+    width: 48px;
+    height: 48px;
+    border-radius: 50%;
+    border: 0;
     /* Light plate in both appearances so a black favicon stays visible. */
-    background: #fff;
+    background: var(--chip);
     display: flex;
     align-items: center;
     justify-content: center;
     flex: none;
     line-height: 1;
     overflow: hidden;
+    transition: background-color 0.12s ease;
   }
 
+  .tile:hover .glyph:not(.mono) { background: var(--chip-hover); }
+  .tile:active .glyph:not(.mono) { background: var(--chip-press); }
+  .tile:active .glyph.mono { filter: brightness(0.92); }
+
   .glyph img {
-    width: 26px;
-    height: 26px;
+    width: 24px;
+    height: 24px;
     object-fit: contain;
     pointer-events: none;
     -webkit-user-drag: none;
   }
 
   .glyph.mono {
-    border-color: transparent;
     color: #fff;
-    font-size: 18px;
-    font-weight: 600;
-    letter-spacing: -0.02em;
-  }
-
-  .glyph.sm {
-    width: 26px;
-    height: 26px;
-    border-radius: 7px;
-    font-size: 12px;
-  }
-
-  .card {
-    padding: 4px;
-    border-radius: 14px;
-    border: 1px solid var(--tile-stroke);
-    background: var(--card);
-  }
-
-  .row {
-    width: 100%;
-    min-height: 44px;
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    margin: 0;
-    padding: 5px 8px;
-    border: 0;
-    border-radius: 10px;
-    background: transparent;
-    text-align: left;
-    user-select: none;
-    -webkit-user-select: none;
-  }
-
-  .row:hover { background: var(--hover); }
-  .row:active { background: var(--press); }
-
-  .copy {
-    flex: 1;
-    min-width: 0;
-    display: flex;
-    flex-direction: column;
-    gap: 1px;
-  }
-
-  .label, .host {
-    display: block;
-    overflow: hidden;
-    white-space: nowrap;
-    text-overflow: ellipsis;
-  }
-
-  .label {
-    font-size: 13px;
+    font-size: 20px;
     font-weight: 500;
-    letter-spacing: -0.011em;
+    letter-spacing: 0;
   }
 
-  .host, .when {
-    font-size: 11px;
-    color: var(--faint);
+  .tile:focus-visible {
+    outline: none;
   }
 
-  .when {
-    flex: none;
-    margin-left: 8px;
-    font-variant-numeric: tabular-nums;
-  }
-
-  .tile:focus-visible,
-  .row:focus-visible {
+  .tile:focus-visible .glyph {
     outline: 2px solid var(--accent);
-    outline-offset: 1px;
-  }
-
-  @container (max-width: 420px) {
-    .engine { display: none; }
-    .field input,
-    .field.has-text input { padding-right: 16px; }
-    .tile { width: 33.333%; }
+    outline-offset: 3px;
   }
 
   @media (max-height: 700px) {
-    main { padding-top: 28px; padding-bottom: 28px; }
-    .hero { margin-bottom: 16px; }
-    .mark-wrap { width: min(88px, 26vw); }
-    h1 { margin-top: 8px; font-size: 16px; }
-    .below { margin-top: 22px; gap: 18px; }
+    main { padding-top: 28px; padding-bottom: 28px; align-items: flex-start; }
+    .hero { margin-bottom: 18px; }
+    .mark-wrap { width: min(96px, 28vw); }
+    .meta { margin-top: 12px; }
+    .meta-title { font-size: 18px; }
+    .below { margin-top: 22px; }
   }
 
   @media (prefers-reduced-motion: reduce) {
-    input { transition: none; }
+    .glyph, input { transition: none; }
   }
 </style>
 </head>
@@ -866,28 +646,26 @@ enum StartPage {
       </div>
       <h1>Dormouse</h1>
       <p class="meta">
-        <span class="pill"><i></i>Private</span>
-        <span>Not saved to history</span>
+        <span class="meta-title">Private</span>
+        <span class="meta-note">Not saved to history</span>
       </p>
     </header>
     <form id="go" role="search" aria-label="Search">
       <label class="field">
-        <svg class="glass" viewBox="0 0 16 16" aria-hidden="true">
-          <circle cx="7" cy="7" r="4.25" fill="none" stroke="currentColor" stroke-width="1.6"/>
-          <path d="M10.2 10.2 L13.5 13.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+        <svg class="glass" viewBox="0 0 24 24" aria-hidden="true">
+          <circle cx="10.5" cy="10.5" r="6.25" fill="none" stroke="currentColor" stroke-width="2"/>
+          <path d="M15.2 15.2 L20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
         </svg>
-        <input id="q" type="text" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="Search or enter an address" aria-label="Search with {{ENGINE}}, or enter an address">
-        <span class="engine" aria-hidden="true">{{ENGINE}}</span>
+        <input id="q" type="text" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="Search {{ENGINE}} or type a URL" aria-label="Search {{ENGINE}} or type a URL">
       </label>
     </form>
-    <div class="below">{{FAVORITES}}<div id="recents" hidden></div></div>
+    <div class="below">{{FAVORITES}}</div>
   </div>
 </main>
 <script>
   (function () {
     var field = document.getElementById("q");
     var form = document.getElementById("go");
-    var label = form.querySelector(".field");
     var tabPrefix = "{{TAB_PREFIX}}";
 
     function post(message) {
@@ -896,23 +674,16 @@ enum StartPage {
       }
     }
 
-    function sync() {
-      label.classList.toggle("has-text", field.value.length > 0);
-    }
-
     function openTarget(raw, newTab) {
       var value = (raw || "").trim();
       if (!value) return;
       post(newTab ? (tabPrefix + value) : value);
     }
 
-    field.addEventListener("input", sync);
-
     field.addEventListener("keydown", function (event) {
       if (event.key === "Escape") {
         if (!field.value) return;
         field.value = "";
-        sync();
         event.preventDefault();
         return;
       }

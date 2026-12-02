@@ -383,8 +383,8 @@ final class TabManager: ObservableObject {
         config.backwards = backwards
         config.wraps = true
         config.caseSensitive = false
-        webView.find(query, configuration: config) { result in
-            DispatchQueue.main.async { [weak self] in
+        webView.find(query, configuration: config) { [weak self] result in
+            DispatchQueue.main.async {
                 completion(result.matchFound)
                 self?.findInFlight = false
                 self?.pumpFindQueue()
@@ -718,11 +718,10 @@ final class TabManager: ObservableObject {
     private func loadStartPage(_ webView: WKWebView, isPrivate: Bool, replace: Bool = false) {
         let engine = BrowserPreferences.shared.searchEngine.title
         // `loadFileURL` pushes a back-forward entry. Reloading the page that is
-        // already showing does not, and still picks up favorites or history
-        // written into the file since the last load.
+        // already showing does not, and still picks up favorites written into
+        // the file since the last load.
         if replace, let url = webView.url, StartPage.isResourceURL(url) {
             let file = StartPage.prepare(searchEngineName: engine, isPrivate: isPrivate)
-            StartPage.installPageScripts(on: webView, isPrivate: isPrivate)
             if url.lastPathComponent == file.lastPathComponent {
                 webView.reloadFromOrigin()
                 return

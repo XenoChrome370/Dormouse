@@ -30,6 +30,12 @@ final class OmniboxPresenter: ObservableObject {
     }
 }
 
+/// Presenter writes from `onChange`, `onAppear`, and hover run after the view update.
+/// Publishing during that update is undefined.
+private func publishAfterUpdate(_ change: @escaping () -> Void) {
+    DispatchQueue.main.async(execute: change)
+}
+
 struct OmniboxFieldFrameKey: PreferenceKey {
     static var defaultValue: CGRect = .zero
     static func reduce(value: inout CGRect, nextValue: () -> CGRect) {
@@ -66,8 +72,11 @@ struct LocationBar: View {
                 .frame(maxWidth: .infinity)
         }
         .onAppear {
-            if presenter.isFocused != focused {
-                presenter.isFocused = focused
+            let isFocused = focused
+            publishAfterUpdate {
+                if presenter.isFocused != isFocused {
+                    presenter.isFocused = isFocused
+                }
             }
         }
     }
@@ -192,14 +201,13 @@ struct LocationBar: View {
             refreshSuggestions()
         }
         .onChange(of: draft) { _, _ in
-            if presenter.highlight != nil {
-                presenter.highlight = nil
-            }
-            refreshSuggestions()
+            refreshSuggestions(resetHighlight: presenter.highlight != nil)
         }
         .onChange(of: focused) { _, isFocused in
-            if presenter.isFocused != isFocused {
-                presenter.isFocused = isFocused
+            publishAfterUpdate {
+                if presenter.isFocused != isFocused {
+                    presenter.isFocused = isFocused
+                }
             }
             if isFocused {
                 draft = LocationResolver.editingString(for: tabs.activeTab?.url)
@@ -208,7 +216,7 @@ struct LocationBar: View {
             } else {
                 // Resigning first responder happens before the suggestion click.
                 // Leave the list up for one turn so the row can receive it.
-                DispatchQueue.main.async {
+                publishAfterUpdate {
                     guard !focused else { return }
                     syncFromActiveTab()
                     suggestions = []
@@ -218,13 +226,17 @@ struct LocationBar: View {
         }
         .onChange(of: presenter.pendingChoice) { _, match in
             guard let match else { return }
-            presenter.pendingChoice = nil
-            choose(match)
+            publishAfterUpdate {
+                presenter.pendingChoice = nil
+                choose(match)
+            }
         }
         .onChange(of: presenter.submitRequested) { _, requested in
             guard requested else { return }
-            presenter.submitRequested = false
-            submitDraft()
+            publishAfterUpdate {
+                presenter.submitRequested = false
+                submitDraft()
+            }
         }
         .onAppear {
             syncFromActiveTab()
@@ -238,8 +250,8 @@ struct LocationBar: View {
                 focused = false
                 syncFromActiveTab()
                 suggestions = []
-                presenter.resetList()
-                DispatchQueue.main.async {
+                publishAfterUpdate {
+                    presenter.resetList()
                     tabs.activeWebView()?.window?.makeFirstResponder(tabs.activeWebView())
                 }
             }
@@ -406,7 +418,7 @@ struct LocationBar: View {
         }
     }
 
-    private func refreshSuggestions() {
+    private func refreshSuggestions(resetHighlight: Bool = false) {
         let trimmed = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         let next: [HistoryMatch]
         if focused, !trimmed.isEmpty, !trimmed.hasPrefix("!"), tabs.activeTab?.isPrivate != true {
@@ -418,17 +430,24 @@ struct LocationBar: View {
             suggestions = next
         }
         let showSearch = focused && !trimmed.isEmpty && !trimmed.hasPrefix("!")
-        if presenter.suggestions != next {
-            presenter.suggestions = next
-        }
-        if presenter.query != trimmed {
-            presenter.query = trimmed
-        }
-        if presenter.showsSearch != showSearch {
-            presenter.showsSearch = showSearch
-        }
-        if let index = presenter.highlight, index >= 0, !next.indices.contains(index) {
-            presenter.highlight = nil
+        let currentHighlight = presenter.highlight
+        publishAfterUpdate {
+            if presenter.suggestions != next {
+                presenter.suggestions = next
+            }
+            if presenter.query != trimmed {
+                presenter.query = trimmed
+            }
+            if presenter.showsSearch != showSearch {
+                presenter.showsSearch = showSearch
+            }
+            if resetHighlight {
+                if presenter.highlight != nil {
+                    presenter.highlight = nil
+                }
+            } else if let index = currentHighlight, index >= 0, !next.indices.contains(index), presenter.highlight == index {
+                presenter.highlight = nil
+            }
         }
     }
 
@@ -559,7 +578,9 @@ struct OmniboxSuggestionPanel: View {
                     }
                 }
                 .onHover { inside in
-                    if inside { presenter.highlight = -1 }
+                    if inside {
+                        publishAfterUpdate { presenter.highlight = -1 }
+                    }
                 }
             }
 
@@ -584,7 +605,9 @@ struct OmniboxSuggestionPanel: View {
                     }
                 }
                 .onHover { inside in
-                    if inside { presenter.highlight = index }
+                    if inside {
+                        publishAfterUpdate { presenter.highlight = index }
+                    }
                 }
             }
         }
