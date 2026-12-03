@@ -100,8 +100,9 @@ enum TabWindowQueue {
 final class TabManager: ObservableObject {
     /// Shared strip motion for open/close so keyboard and click paths match.
     static let tabStripAnimation: Animation = .snappy(duration: 0.22)
-    /// The tab you just left stays loaded this long so switching back is instant.
-    /// Every other background page is released on the next turn.
+    /// How long a hidden new tab keeps its web process, and how long the unload
+    /// toggle leaves the page you just left alone. Switching back inside this
+    /// window does not reload.
     static let warmBackgroundInterval: TimeInterval = 8
     /// Snapshots are smaller than a web process, but they add up. Keep two.
     private static let suspendedStateCap = 2
@@ -135,12 +136,14 @@ final class TabManager: ObservableObject {
     private var prefsCancellable: AnyCancellable?
     private var titleObservations: [UUID: NSKeyValueObservation] = [:]
     private var urlObservations: [UUID: NSKeyValueObservation] = [:]
-    /// Frees background pages, then waits only while one is still resident.
+    /// Suspends idle pages, releases abandoned new tabs, and unloads when asked.
     private var unloadTask: Task<Void, Never>?
     /// Bumped when the loop is cancelled so a stale loop can't clear the new one.
     private var unloadGeneration = 0
-    /// A tab was hidden while an unload pass was already running.
+    /// A tab was hidden while a maintenance pass was already running.
     private var unloadPending = false
+    /// The next pass may unload idle visited pages. Set only for a critical pressure event.
+    private var criticalUnloadPending = false
     /// A pass that detaches hidden web views is already queued.
     private var parkScheduled = false
     /// When a tab last left the screen.
@@ -152,6 +155,15 @@ final class TabManager: ObservableObject {
     private var suspendedOrder: [UUID] = []
     /// Tabs currently being checked for playing media, so the timer doesn't ask twice.
     private var suspendChecks: Set<UUID> = []
+    /// Hidden pages whose process is suspended. The WKWebView is still alive.
+    private var processSuspended: Set<UUID> = []
+    /// Hidden pages that are playing. They stay out of the suspend pass.
+    private var playbackActive: Set<UUID> = []
+    /// Offscreen hosts that keep a hidden page in its window during a playback check.
+    private var holdingHosts: [ObjectIdentifier: HeldView] = [:]
+    /// In-flight playback checks that should release the page when it is quiet.
+    private var releaseIfQuiet: Set<UUID> = []
+    private var memoryPressureSource: DispatchSourceMemoryPressure?
     private var lazyLoadCancellable: AnyCancellable?
     private var autoplayCancellable: AnyCancellable?
     /// Find calls are serialized so a clear can't be overwritten by an in-flight search.
@@ -179,12 +191,10 @@ final class TabManager: ObservableObject {
         lazyLoadCancellable = BrowserPreferences.shared.$lazyLoadBackgroundTabs.sink { [weak self] enabled in
             Task { @MainActor in
                 guard let self else { return }
-                if enabled {
-                    self.scheduleUnload()
-                } else {
-                    self.stopUnloadLoop()
+                if !enabled {
                     self.wakeUnloadedTabs()
                 }
+                self.scheduleUnload()
             }
         }
         autoplayCancellable = BrowserPreferences.shared.$allowVideoAutoplay.sink { [weak self] _ in
@@ -192,6 +202,7 @@ final class TabManager: ObservableObject {
                 self?.applyAutoplayPolicy()
             }
         }
+        installMemoryPressureHandler()
         if !adoptPendingWindowTab() {
             _ = newTab(privateBrowsing: false)
         }
@@ -199,6 +210,7 @@ final class TabManager: ObservableObject {
 
     deinit {
         unloadTask?.cancel()
+        memoryPressureSource?.cancel()
     }
 
     func loadState(for id: UUID) -> TabLoadState? {
@@ -299,7 +311,7 @@ final class TabManager: ObservableObject {
             suspendedState: suspendedStates.removeValue(forKey: id)
         )
         suspendedOrder.removeAll { $0 == id }
-        suspendChecks.remove(id)
+        forgetPageScheduling(id)
         lastVisible.removeValue(forKey: id)
         leaveOrder.removeAll { $0 == id }
         dropFromStrip(id, focusReplacement: false)
@@ -364,6 +376,7 @@ final class TabManager: ObservableObject {
         }
         webView.isHidden = false
         webViews[tab.id] = webView
+        setScheduling(.throttle, on: webView)
         loadStates[tab.id] = handoff.loadState ?? TabLoadState()
         if let revision = handoff.ruleRevision {
             appliedRuleRevision[tab.id] = revision
@@ -978,19 +991,82 @@ final class TabManager: ObservableObject {
         return Set([activeTabID].compactMap { $0 })
     }
 
-    /// Record tabs that just left the screen. Optional unloading is separate.
-    /// Background pages leave the window and stay loaded. WebKit throttles a
-    /// page once it is idle.
+    /// Record tabs that just left the screen. The page stays loaded. An idle one
+    /// is suspended; playback, a load, and capture keep running.
     private func noteVisibilityChange(from previous: Set<UUID>) {
         let visible = visibleTabIDs()
         let now = Date()
+        for id in visible {
+            processSuspended.remove(id)
+            playbackActive.remove(id)
+            releaseIfQuiet.remove(id)
+            if let webView = webViews[id] {
+                setScheduling(.throttle, on: webView)
+            }
+        }
         for id in previous where !visible.contains(id) {
             lastVisible[id] = now
             leaveOrder.removeAll { $0 == id }
             leaveOrder.append(id)
+            processSuspended.remove(id)
+            prepareHiddenScheduling(id)
         }
         scheduleUnload()
         schedulePark()
+    }
+
+    /// Decide the inactive policy before the view leaves the window.
+    /// A start page suspends immediately. A load or a capture stays unsuspended.
+    /// Anything else stays in the window, unsuspended, until a playback check
+    /// says it is quiet. SwiftUI removes the tab's host on the next turn, so
+    /// the web view is reparented first.
+    private func prepareHiddenScheduling(_ id: UUID) {
+        playbackActive.remove(id)
+        guard let tab = tab(for: id), let webView = webViews[id] else { return }
+        if keepsPageAlive(webView) || tab.isLoading {
+            setScheduling(.none, on: webView)
+            return
+        }
+        if isAbandonedStartPage(tab) {
+            setScheduling(.suspend, on: webView)
+            processSuspended.insert(id)
+            webView.removeFromSuperview()
+            return
+        }
+        // Ask while the page is still on screen, then park it offscreen so
+        // SwiftUI can drop the old host without detaching the web view first.
+        setScheduling(.none, on: webView)
+        requestHiddenResolution(id, releaseIfQuiet: false)
+        holdInWindow(webView)
+    }
+
+    /// Park a hidden page inside its window until the playback check finishes.
+    /// The host sits offscreen so it cannot cover the tab that just became visible.
+    private func holdInWindow(_ webView: WKWebView) {
+        guard let window = webView.window ?? NSApp.windows.first(where: { $0.isVisible && $0.contentView != nil }),
+              let content = window.contentView
+        else { return }
+        let host = holdingHost(for: window, content: content)
+        if webView.superview !== host {
+            host.addSubview(webView)
+        }
+        webView.frame = host.bounds
+    }
+
+    private func holdingHost(for window: NSWindow, content: NSView) -> NSView {
+        let key = ObjectIdentifier(window)
+        if let host = holdingHosts[key]?.view { return host }
+        let host = NSView(frame: NSRect(x: -8_000, y: -8_000, width: 1_200, height: 800))
+        host.translatesAutoresizingMaskIntoConstraints = true
+        host.autoresizingMask = []
+        content.addSubview(host)
+        holdingHosts[key] = HeldView(view: host)
+        return host
+    }
+
+    private final class HeldView {
+        weak var view: NSView?
+        init(view: NSView) { self.view = view }
     }
 
     /// After SwiftUI embeds the tab that just became visible, detach the rest.
@@ -1015,9 +1091,12 @@ final class TabManager: ObservableObject {
 
     /// Leave background pages out of every window. Fullscreen, camera, and
     /// microphone own the view, so those stay where WebKit put them.
+    /// A page waiting on a playback check, and a page that is playing, stays
+    /// in the window until the check says it is quiet.
     private func parkBackgroundWebViews() {
         let visible = visibleTabIDs()
         for (id, webView) in webViews where !visible.contains(id) {
+            if suspendChecks.contains(id) || playbackActive.contains(id) { continue }
             detachBackgroundWebView(webView)
         }
     }
@@ -1025,20 +1104,33 @@ final class TabManager: ObservableObject {
     private func detachBackgroundWebView(_ webView: WKWebView) {
         if webView.fullscreenState != .notInFullscreen { return }
         if webView.cameraCaptureState == .active || webView.microphoneCaptureState == .active { return }
-        // Detach so an idle page can be throttled. The page stays loaded.
+        // Detach so an idle page can be suspended. The page stays loaded.
         guard webView.superview != nil else { return }
         webView.removeFromSuperview()
     }
 
-    private func stopUnloadLoop() {
-        unloadGeneration += 1
-        unloadTask?.cancel()
-        unloadTask = nil
-        unloadPending = false
+    private func installMemoryPressureHandler() {
+        let source = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: .main)
+        source.setEventHandler { [weak self] in
+            let event = source.data
+            Task { @MainActor in
+                self?.handleMemoryPressure(event)
+            }
+        }
+        source.activate()
+        memoryPressureSource = source
+    }
+
+    /// Warning suspends idle pages. Critical also unloads the oldest idle
+    /// visited pages. Pressure ending does not bring those pages back.
+    private func handleMemoryPressure(_ event: DispatchSource.MemoryPressureEvent) {
+        if event.contains(.critical) {
+            criticalUnloadPending = true
+        }
+        scheduleUnload()
     }
 
     private func scheduleUnload() {
-        guard BrowserPreferences.shared.lazyLoadBackgroundTabs else { return }
         unloadPending = true
         guard unloadTask == nil else { return }
         unloadGeneration += 1
@@ -1072,59 +1164,163 @@ final class TabManager: ObservableObject {
         case wait
     }
 
-    /// Runs one unload pass and says whether the loop should stop, repeat now,
-    /// or wait for the warm page / a playing page to expire.
+    /// One pass over hidden pages. Returns whether the loop should stop, repeat
+    /// now, or wait for a warm new tab / a playing page.
     private func nextUnloadStep() -> UnloadStep {
-        guard BrowserPreferences.shared.lazyLoadBackgroundTabs else { return .stop }
+        let critical = criticalUnloadPending
+        criticalUnloadPending = false
         unloadPending = false
-        let stillResident = unloadBackgroundWebViews()
+        let stillWaiting = refreshHiddenPages(allowCriticalUnload: critical)
         if unloadPending { return .again }
-        return stillResident ? .wait : .stop
+        return stillWaiting ? .wait : .stop
     }
 
-    /// One hidden page stays alive briefly so the switch back is free.
-    /// Every other background page is released on this pass. Returns whether a
-    /// background web view is still resident and the loop should keep waiting.
-    @discardableResult
-    private func unloadBackgroundWebViews() -> Bool {
-        guard BrowserPreferences.shared.lazyLoadBackgroundTabs else { return false }
-        let now = Date()
-        let visible = visibleTabIDs()
-        leaveOrder.removeAll { self.tab(for: $0) == nil }
-
-        var warmID: UUID?
+    /// The most recently hidden real page, while it is still inside the warm window.
+    private func warmHiddenID(now: Date, visible: Set<UUID>) -> UUID? {
         for id in leaveOrder.reversed() {
             guard !visible.contains(id), webViews[id] != nil, tab(for: id)?.url != nil else { continue }
             let age = now.timeIntervalSince(lastVisible[id] ?? .distantPast)
             if age < Self.warmBackgroundInterval {
-                warmID = id
+                return id
             }
-            break
+            return nil
+        }
+        return nil
+    }
+
+    /// Start page with nothing to restore. Home-from-a-real-page keeps Back, so
+    /// that web view stays alive.
+    private func isAbandonedStartPage(_ tab: BrowserTab) -> Bool {
+        tab.page == .web
+            && tab.url == nil
+            && !tab.isLoading
+            && !tab.canGoBack
+            && !tab.canGoForward
+    }
+
+    /// Suspend quiet hidden processes. Release an abandoned new tab after the
+    /// warm window. The unload toggle, and a critical memory event, release
+    /// idle visited pages too. Returns whether a later pass might decide more.
+    @discardableResult
+    private func refreshHiddenPages(allowCriticalUnload: Bool) -> Bool {
+        let now = Date()
+        let visible = visibleTabIDs()
+        let unloadEnabled = BrowserPreferences.shared.lazyLoadBackgroundTabs
+        leaveOrder.removeAll { self.tab(for: $0) == nil }
+        let warmID = warmHiddenID(now: now, visible: visible)
+        var stillWaiting = false
+
+        for id in visible {
+            processSuspended.remove(id)
+            playbackActive.remove(id)
+            releaseIfQuiet.remove(id)
+            if let webView = webViews[id] {
+                setScheduling(.throttle, on: webView)
+            }
         }
 
-        var stillResident = false
         for tab in tabs {
             let id = tab.id
-            guard !visible.contains(id), tab.page == .web, webViews[id] != nil else { continue }
-            if id == warmID {
-                stillResident = true
+            guard !visible.contains(id), tab.page == .web, let webView = webViews[id] else { continue }
+
+            if keepsPageAlive(webView) {
+                processSuspended.remove(id)
+                setScheduling(.none, on: webView)
+                stillWaiting = true
                 continue
             }
-            // A blank new tab is a full web process for a local page.
-            if tab.url == nil || tab.isLoading {
+
+            if unloadEnabled, id == warmID {
+                processSuspended.remove(id)
+                setScheduling(tab.isLoading ? .none : .throttle, on: webView)
+                detachBackgroundWebView(webView)
+                stillWaiting = true
+                continue
+            }
+
+            // The unload toggle drops a background load and a blank tab immediately.
+            if unloadEnabled, tab.url == nil || tab.isLoading {
                 suspendWebView(for: id, keepState: false)
                 continue
             }
-            if keepsPageAlive(webViews[id]) {
-                stillResident = true
+
+            if tab.isLoading {
+                processSuspended.remove(id)
+                setScheduling(.none, on: webView)
+                detachBackgroundWebView(webView)
+                stillWaiting = true
                 continue
             }
-            requestUnloadIfQuiet(id)
-            if webViews[id] != nil {
-                stillResident = true
+
+            if playbackActive.contains(id), !allowCriticalUnload {
+                processSuspended.remove(id)
+                setScheduling(.throttle, on: webView)
+                continue
             }
+            playbackActive.remove(id)
+
+            let blank = isAbandonedStartPage(tab)
+            let age = now.timeIntervalSince(lastVisible[id] ?? .distantPast)
+            if blank, age < Self.warmBackgroundInterval {
+                stillWaiting = true
+            }
+            let releaseVisited = allowCriticalUnload && id != warmID && tab.url != nil
+            let releaseBlank = blank && age >= Self.warmBackgroundInterval
+            let wantsRelease = (unloadEnabled && id != warmID) || releaseBlank || releaseVisited
+
+            if wantsRelease, processSuspended.contains(id) {
+                let keepState = tab.url != nil
+                suspendWebView(for: id, keepState: keepState)
+                continue
+            }
+            if wantsRelease, blank, !unloadEnabled {
+                suspendWebView(for: id, keepState: false)
+                continue
+            }
+            if !wantsRelease, processSuspended.contains(id) {
+                setScheduling(.suspend, on: webView)
+                detachBackgroundWebView(webView)
+                continue
+            }
+
+            stillWaiting = true
+            requestHiddenResolution(id, releaseIfQuiet: wantsRelease)
         }
-        return stillResident
+        return stillWaiting
+    }
+
+    /// A load on a hidden page runs. Showing the page resumes a suspended process.
+    func noteNavigationBegan(_ id: UUID) {
+        processSuspended.remove(id)
+        playbackActive.remove(id)
+        releaseIfQuiet.remove(id)
+        // Drop a playback check that started before this load. Its late answer
+        // must not suspend a page that is fetching.
+        suspendChecks.remove(id)
+        guard let webView = webViews[id] else { return }
+        if visibleTabIDs().contains(id) {
+            setScheduling(.throttle, on: webView)
+        } else {
+            setScheduling(.none, on: webView)
+        }
+    }
+
+    func noteNavigationFinished(_ id: UUID) {
+        guard webViews[id] != nil, !visibleTabIDs().contains(id) else { return }
+        scheduleUnload()
+    }
+
+    private func setScheduling(_ policy: WKPreferences.InactiveSchedulingPolicy, on webView: WKWebView) {
+        let preferences = webView.configuration.preferences
+        guard preferences.inactiveSchedulingPolicy != policy else { return }
+        preferences.inactiveSchedulingPolicy = policy
+    }
+
+    private func forgetPageScheduling(_ id: UUID) {
+        processSuspended.remove(id)
+        playbackActive.remove(id)
+        releaseIfQuiet.remove(id)
+        suspendChecks.remove(id)
     }
 
     /// Camera, microphone, and fullscreen own the page. Playback state is asked
@@ -1135,33 +1331,94 @@ final class TabManager: ObservableObject {
         return webView.cameraCaptureState == .active || webView.microphoneCaptureState == .active
     }
 
-    private func requestUnloadIfQuiet(_ id: UUID) {
-        guard !suspendChecks.contains(id), let webView = webViews[id] else { return }
+    private func requestHiddenResolution(_ id: UUID, releaseIfQuiet wantsRelease: Bool) {
+        guard let webView = webViews[id] else { return }
+        if wantsRelease {
+            releaseIfQuiet.insert(id)
+        } else {
+            releaseIfQuiet.remove(id)
+        }
+        guard !suspendChecks.contains(id) else { return }
         suspendChecks.insert(id)
         webView.requestMediaPlaybackState { [weak self] state in
-            self?.finishUnloadCheck(id, playing: state == .playing)
+            let playing = state == .playing
+            Task { @MainActor in
+                self?.finishHiddenResolution(id, playing: playing)
+            }
         }
-        // A page that never answers must not keep its process.
+        // A page that never answers must not keep its process running.
+        // A later answer that says it is playing still wins, so a slow
+        // callback can undo this.
         Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: 1_200_000_000)
-            self?.finishUnloadCheck(id, playing: false)
+            self?.finishHiddenResolution(id, playing: false)
         }
     }
 
-    private func finishUnloadCheck(_ id: UUID, playing: Bool) {
-        guard suspendChecks.remove(id) != nil else { return }
-        guard webViews[id] != nil else { return }
-        guard !visibleTabIDs().contains(id) else { return }
-        guard BrowserPreferences.shared.lazyLoadBackgroundTabs else { return }
-        if playing {
-            lastVisible[id] = Date()
+    /// Sets the scheduling policy before detaching, so the inactive transition
+    /// observes it. A playing page stays throttled. WebKit does not treat a
+    /// playing page as idle, so detaching it leaves the audio running.
+    private func finishHiddenResolution(_ id: UUID, playing: Bool) {
+        // Playing wins even when the timeout already took the check.
+        guard playing || suspendChecks.remove(id) != nil else { return }
+        if playing { suspendChecks.remove(id) }
+        let wantsRelease = releaseIfQuiet.contains(id)
+        releaseIfQuiet.remove(id)
+        guard let webView = webViews[id] else { return }
+        guard !visibleTabIDs().contains(id) else {
+            playbackActive.remove(id)
+            processSuspended.remove(id)
+            setScheduling(.throttle, on: webView)
             return
         }
-        let keepState = tab(for: id)?.url != nil && tab(for: id)?.isLoading != true
-        suspendWebView(for: id, keepState: keepState)
+        if playing || keepsPageAlive(webView) {
+            processSuspended.remove(id)
+            lastVisible[id] = Date()
+            let staysActive = keepsPageAlive(webView)
+            setScheduling(staysActive ? .none : .throttle, on: webView)
+            if staysActive {
+                playbackActive.remove(id)
+            } else {
+                playbackActive.insert(id)
+            }
+            // Leave the window only after the policy is set, while media is
+            // still playing, so the inactive transition keeps that playback.
+            detachBackgroundWebView(webView)
+            return
+        }
+        playbackActive.remove(id)
+        // Read the snapshot while the process is still running. A later
+        // critical unload can find interactionState nil once the process
+        // is suspended, and this copy is what restore uses.
+        if let state = webView.interactionState {
+            rememberSuspendedState(state, id: id)
+        }
+        if tab(for: id)?.isLoading == true {
+            processSuspended.remove(id)
+            setScheduling(.none, on: webView)
+            detachBackgroundWebView(webView)
+            return
+        }
+        // The unload toggle keeps the page just left running for the warm window.
+        if BrowserPreferences.shared.lazyLoadBackgroundTabs,
+           warmHiddenID(now: Date(), visible: visibleTabIDs()) == id {
+            processSuspended.remove(id)
+            setScheduling(.throttle, on: webView)
+            detachBackgroundWebView(webView)
+            return
+        }
+        if wantsRelease {
+            let keepState = tab(for: id)?.url != nil && tab(for: id)?.isLoading != true
+            suspendWebView(for: id, keepState: keepState)
+            return
+        }
+        setScheduling(.suspend, on: webView)
+        processSuspended.insert(id)
+        detachBackgroundWebView(webView)
     }
 
     private func suspendWebView(for id: UUID, keepState: Bool) {
+        forgetPageScheduling(id)
         if let webView = webViews[id] {
             let zoom = webView.pageZoom
             let stored: CGFloat? = abs(zoom - 1) < 0.001 ? nil : zoom
@@ -1171,6 +1428,9 @@ final class TabManager: ObservableObject {
         }
         if keepState, let webView = webViews[id], let state = webView.interactionState {
             rememberSuspendedState(state, id: id)
+        } else if keepState, suspendedStates[id] != nil {
+            // The process was already suspended, so the live snapshot may be
+            // nil. Keep the one taken when the page went idle.
         } else {
             suspendedStates.removeValue(forKey: id)
             suspendedOrder.removeAll { $0 == id }
@@ -1220,10 +1480,22 @@ final class TabManager: ObservableObject {
 
     @discardableResult
     private func ensureWebView(for id: UUID) -> WKWebView? {
-        if let existing = webViews[id] { return existing }
+        if let existing = webViews[id] {
+            if visibleTabIDs().contains(id) {
+                processSuspended.remove(id)
+                releaseIfQuiet.remove(id)
+                setScheduling(.throttle, on: existing)
+            }
+            return existing
+        }
         guard var tab = tab(for: id), tab.page == .web else { return nil }
         let webView = makeWebView(for: tab)
         webViews[id] = webView
+        let showsNow = visibleTabIDs().contains(id)
+        if !showsNow {
+            // A restored page may load before the maintenance pass sees it.
+            setScheduling(.none, on: webView)
+        }
         if tab.url == nil {
             suspendedStates.removeValue(forKey: id)
             suspendedOrder.removeAll { $0 == id }
@@ -1233,6 +1505,11 @@ final class TabManager: ObservableObject {
             webView.interactionState = state
         } else if let url = tab.url {
             loadSubmittedPage(webView, url: url)
+        }
+        if showsNow {
+            setScheduling(.throttle, on: webView)
+        } else {
+            setScheduling(.none, on: webView)
         }
         if let zoom = zoomFactors[id] {
             webView.pageZoom = zoom
@@ -1249,7 +1526,7 @@ final class TabManager: ObservableObject {
         releaseWebView(id, discardChromeCache: true)
         suspendedStates.removeValue(forKey: id)
         suspendedOrder.removeAll { $0 == id }
-        suspendChecks.remove(id)
+        forgetPageScheduling(id)
         lastVisible.removeValue(forKey: id)
         leaveOrder.removeAll { $0 == id }
     }
@@ -1270,6 +1547,7 @@ final class TabManager: ObservableObject {
             findQueue.removeAll { $0.0 === webView }
         }
         webViews.removeValue(forKey: id)
+        forgetPageScheduling(id)
         loadStates.removeValue(forKey: id)
         appliedRuleRevision.removeValue(forKey: id)
         titleObservations[id]?.invalidate()
@@ -1605,6 +1883,7 @@ final class WebViewNavigator: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
 
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        tabManager?.noteNavigationBegan(tabID)
         lastPublishedProgress = 0.05
         tabManager?.setLoad(progress: 0.05, isLoading: true, for: tabID)
         let destination = pendingNavigationURL ?? Self.publicURL(from: webView.url)
@@ -1658,6 +1937,7 @@ final class WebViewNavigator: NSObject, WKNavigationDelegate, WKUIDelegate {
             tab.canGoBack = webView.canGoBack
             tab.canGoForward = webView.canGoForward
         }
+        tabManager?.noteNavigationFinished(tabID)
         if let publicURL {
             let iconURL = publicURL
             let recordedTitle = pageTitle
@@ -1687,12 +1967,14 @@ final class WebViewNavigator: NSObject, WKNavigationDelegate, WKUIDelegate {
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
         let nsError = error as NSError
         if nsError.domain == NSURLErrorDomain && nsError.code == NSURLErrorCancelled {
+            tabManager?.noteNavigationFinished(tabID)
             return
         }
         pendingNavigationURL = nil
         lastPublishedProgress = 0
         tabManager?.setLoad(progress: 0, isLoading: false, for: tabID)
         tabManager?.showLoadError(error, in: webView, tabID: tabID)
+        tabManager?.noteNavigationFinished(tabID)
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
@@ -1700,12 +1982,14 @@ final class WebViewNavigator: NSObject, WKNavigationDelegate, WKUIDelegate {
         // treat them as a failed load or the stop button flickers.
         let nsError = error as NSError
         if nsError.domain == NSURLErrorDomain && nsError.code == NSURLErrorCancelled {
+            tabManager?.noteNavigationFinished(tabID)
             return
         }
         pendingNavigationURL = nil
         lastPublishedProgress = 0
         tabManager?.setLoad(progress: 0, isLoading: false, for: tabID)
         tabManager?.showLoadError(error, in: webView, tabID: tabID)
+        tabManager?.noteNavigationFinished(tabID)
     }
 
     // MARK: - UI delegate (popups + dialogs)

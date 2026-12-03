@@ -50,6 +50,7 @@ final class DownloadManager: NSObject, ObservableObject, WKDownloadDelegate {
     private var progressObservations: [UUID: NSKeyValueObservation] = [:]
     private var cancelledDownloads: Set<UUID> = []
     private var reservedDestinations: Set<URL> = []
+    private let persistenceQueue = DispatchQueue(label: "app.dormouse.downloads.persistence", qos: .utility)
 
     private override init() {
         let supportDirectory = Self.applicationSupportDirectory
@@ -125,6 +126,10 @@ final class DownloadManager: NSObject, ObservableObject, WKDownloadDelegate {
     func clearFinished() {
         downloads.removeAll { $0.status != .inProgress }
         persist()
+    }
+
+    func flush() {
+        persistenceQueue.sync {}
     }
 
     func openFolder() {
@@ -255,17 +260,26 @@ final class DownloadManager: NSObject, ObservableObject, WKDownloadDelegate {
     }
 
     private func persist() {
-        do {
-            try FileManager.default.createDirectory(
-                at: metadataURL.deletingLastPathComponent(),
-                withIntermediateDirectories: true
-            )
-            let data = try JSONEncoder().encode(downloads.filter { !$0.isPrivate })
-            try data.write(to: metadataURL, options: .atomic)
-            storageError = nil
-        } catch {
-            storageError = "Download history could not be saved."
-            Self.logger.error("Could not save downloads: \(error.localizedDescription, privacy: .public)")
+        let snapshot = downloads.filter { !$0.isPrivate }
+        let destination = metadataURL
+        let logger = Self.logger
+        persistenceQueue.async { [weak self] in
+            do {
+                try FileManager.default.createDirectory(
+                    at: destination.deletingLastPathComponent(),
+                    withIntermediateDirectories: true
+                )
+                let data = try JSONEncoder().encode(snapshot)
+                try data.write(to: destination, options: .atomic)
+                DispatchQueue.main.async {
+                    self?.storageError = nil
+                }
+            } catch {
+                logger.error("Could not save downloads: \(error.localizedDescription, privacy: .public)")
+                DispatchQueue.main.async {
+                    self?.storageError = "Download history could not be saved."
+                }
+            }
         }
     }
 

@@ -11,10 +11,12 @@ struct HistoryPanel: View {
     @State private var selectedID: String?
     @State private var keyboardToken = 0
     @State private var confirmClear = false
+    @State private var sectionCache = SectionCache()
     @FocusState private var searchFocused: Bool
 
     var body: some View {
-        let visible = filtered
+        let snapshot = groupedSnapshot()
+        let visible = snapshot.rows
         VStack(alignment: .leading, spacing: 0) {
             header(matchCount: visible.count)
             if visible.isEmpty {
@@ -28,7 +30,7 @@ struct HistoryPanel: View {
                     action: query.isEmpty ? nil : { query = "" }
                 )
             } else {
-                list(visible)
+                list(snapshot.sections)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -80,11 +82,11 @@ struct HistoryPanel: View {
         }
     }
 
-    private func list(_ visible: [HistoryEntry]) -> some View {
+    private func list(_ sections: [HistorySection]) -> some View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(spacing: 0, pinnedViews: [.sectionHeaders]) {
-                    ForEach(sections(from: visible)) { section in
+                    ForEach(sections) { section in
                         Section {
                             ForEach(section.entries) { entry in
                                 row(entry)
@@ -221,18 +223,39 @@ struct HistoryPanel: View {
         return date.formatted(.dateTime.month(.abbreviated).day().year())
     }
 
-    private var filtered: [HistoryEntry] {
-        let needle = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard !needle.isEmpty else { return history.entries }
-        return history.entries.filter { entry in
-            entry.title.lowercased().contains(needle)
-                || entry.host.lowercased().contains(needle)
-                || entry.url.absoluteString.lowercased().contains(needle)
+    private final class SectionCache {
+        var revision = -1
+        var query = ""
+        var rows: [HistoryEntry] = []
+        var sections: [HistorySection] = []
+    }
+
+    private func groupedSnapshot() -> (rows: [HistoryEntry], sections: [HistorySection]) {
+        let revision = history.revision
+        if sectionCache.revision == revision, sectionCache.query == query {
+            return (sectionCache.rows, sectionCache.sections)
         }
+        let needle = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let rows: [HistoryEntry]
+        if needle.isEmpty {
+            rows = history.entries
+        } else {
+            rows = history.entries.filter { entry in
+                entry.title.range(of: needle, options: .caseInsensitive) != nil
+                    || entry.host.range(of: needle, options: .caseInsensitive) != nil
+                    || entry.urlKey.range(of: needle, options: .caseInsensitive) != nil
+            }
+        }
+        let sections = sections(from: rows)
+        sectionCache.revision = revision
+        sectionCache.query = query
+        sectionCache.rows = rows
+        sectionCache.sections = sections
+        return (rows, sections)
     }
 
     private func moveSelection(_ delta: Int) {
-        let rows = filtered
+        let rows = groupedSnapshot().rows
         guard !rows.isEmpty else { return }
         let index = selectedID.flatMap { id in rows.firstIndex { $0.id == id } }
         let next: Int
@@ -246,7 +269,7 @@ struct HistoryPanel: View {
     }
 
     private func openSelection() {
-        let rows = filtered
+        let rows = groupedSnapshot().rows
         if let selectedID, let entry = rows.first(where: { $0.id == selectedID }) {
             open(entry)
             return

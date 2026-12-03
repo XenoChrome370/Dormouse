@@ -28,8 +28,8 @@ final class NavigationPreheat {
         guard let host = Self.host(of: url) else { return }
         let now = Date()
         if let last = resolved[host], now.timeIntervalSince(last) < Self.ttl { return }
-        if resolved.count >= Self.cap {
-            resolved.removeAll(keepingCapacity: true)
+        if resolved.count >= Self.cap, let oldest = resolved.min(by: { $0.value < $1.value })?.key {
+            resolved.removeValue(forKey: oldest)
         }
         resolved[host] = now
         queue.async { Self.resolve(host) }

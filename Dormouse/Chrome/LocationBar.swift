@@ -8,6 +8,28 @@ enum LocationBarStyle {
     case embedded
 }
 
+/// A new keystroke retires the previous history scan. `Task.detached` does not
+/// inherit cancellation, so the scan checks this token itself.
+private final class SuggestionScan: @unchecked Sendable {
+    private let lock = NSLock()
+    private var generation = 0
+
+    func begin() -> Int {
+        lock.lock()
+        generation += 1
+        let value = generation
+        lock.unlock()
+        return value
+    }
+
+    func isCurrent(_ generation: Int) -> Bool {
+        lock.lock()
+        let current = self.generation == generation
+        lock.unlock()
+        return current
+    }
+}
+
 /// Suggestion state lives outside the field so the list can float over the page
 /// instead of resizing the web view on every keystroke.
 @MainActor
@@ -57,7 +79,7 @@ struct LocationBar: View {
     @State private var hoveringOmnibox = false
     @State private var suggestions: [HistoryMatch] = []
     @State private var suggestionTask: Task<Void, Never>?
-    @State private var suggestionGeneration = 0
+    @State private var suggestionScan = SuggestionScan()
     /// The tab is created before this field exists, so the launch-time focus
     /// notification is missed. Claim it once the new-tab page has settled.
     @State private var pendingNewTabFocus = true
@@ -388,8 +410,7 @@ struct LocationBar: View {
             && !trimmed.hasPrefix("!")
             && tabs.activeTab?.isPrivate != true
         let showSearch = focused && !trimmed.isEmpty && !trimmed.hasPrefix("!")
-        suggestionGeneration += 1
-        let generation = suggestionGeneration
+        let generation = suggestionScan.begin()
         suggestionTask?.cancel()
 
         guard shouldSearch else {
@@ -398,11 +419,14 @@ struct LocationBar: View {
         }
 
         let history = SessionHistory.shared.entries
+        let scan = suggestionScan
         suggestionTask = Task { @MainActor in
             let next = await Task.detached(priority: .userInitiated) {
-                SessionHistory.suggestions(matching: trimmed, in: history)
+                SessionHistory.suggestions(matching: trimmed, in: history, isCancelled: {
+                    !scan.isCurrent(generation)
+                })
             }.value
-            guard !Task.isCancelled, generation == suggestionGeneration else { return }
+            guard scan.isCurrent(generation) else { return }
             suggestionTask = nil
             updateSuggestions(next, query: trimmed, showSearch: showSearch, resetHighlight: resetHighlight)
         }

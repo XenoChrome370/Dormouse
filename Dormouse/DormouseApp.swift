@@ -36,9 +36,18 @@ struct DormouseApp: App {
 
     @MainActor
     final class DormouseAppDelegate: NSObject, NSApplicationDelegate {
+        func applicationDidResignActive(_ notification: Notification) {
+            flushStores()
+        }
+
         func applicationWillTerminate(_ notification: Notification) {
+            flushStores()
+        }
+
+        private func flushStores() {
             SessionHistory.shared.flush()
             BookmarkManager.shared.flush()
+            DownloadManager.shared.flush()
         }
     }
 }

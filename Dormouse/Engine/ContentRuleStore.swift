@@ -85,38 +85,99 @@ private enum RuleListFile {
     /// Host blocks with no resource type match every request. Media segments
     /// on a video page are that hot path, so those blocks match every type
     /// except media. Rules that already name a type, and every exception, stay as written.
+    ///
+    /// Each rule is copied once. An untyped block gets the resource-type list
+    /// inserted in place. The bundled list is about 45,000 objects; building
+    /// that graph in one shot is the launch spike this avoids.
     static func scopeHostBlocks(_ json: String) -> String {
-        guard let data = json.data(using: .utf8),
-              let root = try? JSONSerialization.jsonObject(with: data) as? [Any]
-        else { return json }
-        var changed = false
-        var rules: [Any] = []
-        rules.reserveCapacity(root.count)
-        for item in root {
-            guard var rule = item as? [String: Any],
-                  let action = rule["action"] as? [String: Any],
-                  action["type"] as? String == "block",
-                  var trigger = rule["trigger"] as? [String: Any],
-                  trigger["resource-type"] == nil
-            else {
-                rules.append(item)
-                continue
+        guard json.first == "[" else { return json }
+        var output = String()
+        output.reserveCapacity(json.utf8.count + 45_000 * resourceTypeInsertion.utf8.count)
+        output.append("[")
+        var cursor = json.index(after: json.startIndex)
+        var wroteRule = false
+        while cursor < json.endIndex {
+            while cursor < json.endIndex, json[cursor] == " " || json[cursor] == "\n"
+                    || json[cursor] == "\r" || json[cursor] == "\t" || json[cursor] == "," {
+                cursor = json.index(after: cursor)
             }
-            trigger["resource-type"] = blockResourceTypes
-            rule["trigger"] = trigger
-            rules.append(rule)
-            changed = true
+            if cursor < json.endIndex, json[cursor] == "]" { break }
+            guard cursor < json.endIndex, json[cursor] == "{",
+                  let end = endOfJSONValue(json, from: cursor)
+            else { return json }
+            if wroteRule { output.append(",") }
+            wroteRule = true
+            let rule = json[cursor..<end]
+            if let scoped = scopeBlockRule(rule) {
+                output.append(scoped)
+            } else {
+                output.append(contentsOf: rule)
+            }
+            cursor = end
         }
-        guard changed,
-              let out = try? JSONSerialization.data(withJSONObject: rules, options: [.withoutEscapingSlashes]),
-              let text = String(data: out, encoding: .utf8)
-        else { return json }
-        return text
+        output.append("]")
+        return output
     }
 
-    private static let blockResourceTypes = [
-        "document", "image", "style-sheet", "script", "font", "raw", "svg-document", "popup"
-    ]
+    /// End index just past one JSON object or array, respecting strings.
+    private static func endOfJSONValue(_ text: String, from start: String.Index) -> String.Index? {
+        guard start < text.endIndex else { return nil }
+        let open = text[start]
+        let close: Character
+        if open == "{" { close = "}" }
+        else if open == "[" { close = "]" }
+        else { return nil }
+        var depth = 0
+        var inString = false
+        var escape = false
+        var index = start
+        while index < text.endIndex {
+            let character = text[index]
+            if inString {
+                if escape {
+                    escape = false
+                } else if character == "\\" {
+                    escape = true
+                } else if character == "\"" {
+                    inString = false
+                }
+            } else if character == "\"" {
+                inString = true
+            } else if character == open {
+                depth += 1
+            } else if character == close {
+                depth -= 1
+                if depth == 0 {
+                    return text.index(after: index)
+                }
+            }
+            index = text.index(after: index)
+        }
+        return nil
+    }
+
+    /// Inserts the resource-type list into an untyped block, just before the
+    /// trigger object closes. Typed rules and exceptions come back unchanged (`nil`).
+    private static func scopeBlockRule(_ rule: Substring) -> String? {
+        guard !rule.contains("\"resource-type\""),
+              let action = rule.range(of: blockActionSuffix),
+              action.lowerBound > rule.startIndex
+        else { return nil }
+        let brace = rule.index(before: action.lowerBound)
+        guard rule[brace] == "}" else { return nil }
+        var result = String()
+        result.reserveCapacity(rule.utf16.count + resourceTypeInsertion.utf16.count)
+        result.append(contentsOf: rule[..<brace])
+        result.append(resourceTypeInsertion)
+        result.append(contentsOf: rule[brace...])
+        return result
+    }
+
+    private static let resourceTypeInsertion =
+        ",\"resource-type\":[\"document\",\"image\",\"style-sheet\",\"script\",\"font\",\"raw\",\"svg-document\",\"popup\"]"
+    /// Closes the trigger object and starts a block action. The shipped list
+    /// always writes `trigger` before `action`.
+    private static let blockActionSuffix = ",\"action\":{\"type\":\"block\"}"
 }
 
 /// Installs a precompiled EasyList and EasyPrivacy host list as a native

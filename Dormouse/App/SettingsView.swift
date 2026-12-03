@@ -640,7 +640,7 @@ private struct PerformanceSettingsPane: View {
 
             SettingsSection(
                 title: "Background tabs",
-                footer: "Background pages stay loaded. An idle page is throttled while it is out of the window, and switching back shows that same page. Playing media and pages that are still loading keep running. Optional unloading releases pages you are no longer using; split-view pages stay loaded."
+                footer: "Background pages stay loaded. An idle page is suspended while it is out of the window, and switching back shows that same page. Playing media and pages that are still loading keep running. A new tab left behind releases its process. When the Mac is critically low on memory, the oldest idle background pages are released and restore the same way as the switch below. Optional unloading releases pages you are no longer using; split-view pages stay loaded."
             ) {
                 SettingsControlRow(
                     systemName: "memorychip",

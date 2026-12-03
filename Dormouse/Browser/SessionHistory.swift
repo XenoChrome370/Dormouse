@@ -7,8 +7,43 @@ struct HistoryEntry: Identifiable, Codable, Equatable, Sendable {
     var host: String
     var visitCount: Int
     var lastVisited: Date
+    /// Normalized absolute string. Row identity and search reuse it.
+    var urlKey: String
 
-    var id: String { url.absoluteString }
+    var id: String { urlKey }
+
+    init(url: URL, title: String, host: String, visitCount: Int, lastVisited: Date, urlKey: String? = nil) {
+        self.url = url
+        self.title = title
+        self.host = host
+        self.visitCount = visitCount
+        self.lastVisited = lastVisited
+        self.urlKey = urlKey ?? url.absoluteString
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case url, title, host, visitCount, lastVisited, urlKey
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        url = try container.decode(URL.self, forKey: .url)
+        title = try container.decode(String.self, forKey: .title)
+        host = try container.decode(String.self, forKey: .host)
+        visitCount = try container.decode(Int.self, forKey: .visitCount)
+        lastVisited = try container.decode(Date.self, forKey: .lastVisited)
+        urlKey = try container.decodeIfPresent(String.self, forKey: .urlKey) ?? url.absoluteString
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(url, forKey: .url)
+        try container.encode(title, forKey: .title)
+        try container.encode(host, forKey: .host)
+        try container.encode(visitCount, forKey: .visitCount)
+        try container.encode(lastVisited, forKey: .lastVisited)
+        try container.encode(urlKey, forKey: .urlKey)
+    }
 }
 
 struct HistoryMatch: Identifiable, Equatable, Sendable {
@@ -30,10 +65,15 @@ final class SessionHistory: ObservableObject {
 
     @Published private(set) var entries: [HistoryEntry] = []
     @Published private(set) var storageError: String?
+    /// Bumps when `entries` changes so the history list can reuse grouped rows.
+    private(set) var revision: Int = 0
 
     private static let logger = Logger(subsystem: "app.dormouse.browser", category: "history")
+    private static let persistDelay: UInt64 = 1_500_000_000
     private let persistenceQueue = DispatchQueue(label: "app.dormouse.history.persistence", qos: .utility)
     private let persistenceURL: URL
+    private var indexByURL: [String: Int] = [:]
+    private var persistTask: Task<Void, Never>?
     private var didFinishLoading = false
     private var wasClearedBeforeLoading = false
 
@@ -64,17 +104,19 @@ final class SessionHistory: ObservableObject {
     func record(url: URL, title: String, isPrivate: Bool) {
         guard !isPrivate else { return }
         guard let normalized = Self.normalize(url) else { return }
+        let key = normalized.absoluteString
         let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
         let host = normalized.host ?? ""
         let displayTitle = String((trimmed.isEmpty ? host : trimmed).prefix(300))
         var next = entries
-        if let index = next.firstIndex(where: { $0.url.absoluteString == normalized.absoluteString }) {
+        if let index = indexByURL[key] {
             var entry = next.remove(at: index)
             entry.visitCount += 1
             entry.lastVisited = Date()
             if !trimmed.isEmpty {
                 entry.title = displayTitle
             }
+            entry.urlKey = key
             next.insert(entry, at: 0)
         } else {
             next.insert(
@@ -83,7 +125,8 @@ final class SessionHistory: ObservableObject {
                     title: displayTitle,
                     host: host,
                     visitCount: 1,
-                    lastVisited: Date()
+                    lastVisited: Date(),
+                    urlKey: key
                 ),
                 at: 0
             )
@@ -92,15 +135,17 @@ final class SessionHistory: ObservableObject {
             }
         }
         entries = next
-        persist()
+        noteEntriesChanged(immediate: false)
     }
 
     func remove(url: URL) {
         guard let normalized = Self.normalize(url) else { return }
-        let next = entries.filter { $0.url.absoluteString != normalized.absoluteString }
-        guard next.count != entries.count else { return }
+        let key = normalized.absoluteString
+        guard let index = indexByURL[key] else { return }
+        var next = entries
+        next.remove(at: index)
         entries = next
-        persist()
+        noteEntriesChanged(immediate: false)
     }
 
     func clear() {
@@ -108,47 +153,50 @@ final class SessionHistory: ObservableObject {
             wasClearedBeforeLoading = true
         }
         entries = []
-        persist()
+        indexByURL.removeAll(keepingCapacity: true)
+        revision &+= 1
+        persistNow()
     }
 
     func flush() {
+        if persistTask != nil {
+            persistNow()
+        }
         persistenceQueue.sync {}
     }
 
     func title(for url: URL) -> String? {
         guard let normalized = Self.normalize(url) else { return nil }
-        return entries.first(where: { $0.url.absoluteString == normalized.absoluteString })?.title
+        guard let index = indexByURL[normalized.absoluteString] else { return nil }
+        return entries[index].title
     }
 
     nonisolated static func suggestions(
         matching query: String,
         in entries: [HistoryEntry],
-        limit: Int = suggestionCap
+        limit: Int = suggestionCap,
+        isCancelled: @escaping @Sendable () -> Bool = { false }
     ) -> [HistoryMatch] {
         let needle = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard !needle.isEmpty, limit > 0 else { return [] }
+        guard !needle.isEmpty, limit > 0, !isCancelled() else { return [] }
         var ranked: [(entry: HistoryEntry, score: Int)] = []
         ranked.reserveCapacity(min(limit, entries.count))
 
-        for entry in entries {
-            let title = entry.title.lowercased()
-            let host = entry.host.lowercased()
-            let path = entry.url.path.lowercased()
-            let absolute = entry.url.absoluteString.lowercased()
+        for (offset, entry) in entries.enumerated() {
+            if offset.isMultiple(of: 64), isCancelled() { return [] }
+            let title = entry.title
+            let host = entry.host
             var score = 0
-            if host.hasPrefix(needle) {
-                score += 120
-            } else if host.contains(needle) {
-                score += 70
+            if let hostMatch = host.range(of: needle, options: .caseInsensitive) {
+                score += hostMatch.lowerBound == host.startIndex ? 120 : 70
             }
-            if title.hasPrefix(needle) {
-                score += 90
-            } else if title.contains(needle) {
-                score += 50
+            if let titleMatch = title.range(of: needle, options: .caseInsensitive) {
+                score += titleMatch.lowerBound == title.startIndex ? 90 : 50
             }
-            if path.contains(needle) {
+            let path = entry.url.path
+            if path.range(of: needle, options: .caseInsensitive) != nil {
                 score += 30
-            } else if absolute.contains(needle) {
+            } else if entry.urlKey.range(of: needle, options: .caseInsensitive) != nil {
                 score += 20
             }
             guard score > 0 else { continue }
@@ -222,7 +270,40 @@ final class SessionHistory: ObservableObject {
         return host + path
     }
 
-    private func persist() {
+    private func noteEntriesChanged(immediate: Bool) {
+        rebuildIndex()
+        revision &+= 1
+        if immediate {
+            persistNow()
+        } else {
+            persistSoon()
+        }
+    }
+
+    private func rebuildIndex() {
+        indexByURL.removeAll(keepingCapacity: true)
+        for (index, entry) in entries.enumerated() {
+            indexByURL[entry.urlKey] = index
+        }
+    }
+
+    private func persistSoon() {
+        persistTask?.cancel()
+        persistTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: Self.persistDelay)
+            guard !Task.isCancelled else { return }
+            self.persistTask = nil
+            self.writeSnapshot()
+        }
+    }
+
+    private func persistNow() {
+        persistTask?.cancel()
+        persistTask = nil
+        writeSnapshot()
+    }
+
+    private func writeSnapshot() {
         let snapshot = entries
         let destination = persistenceURL
         let logger = Self.logger
@@ -253,21 +334,37 @@ final class SessionHistory: ObservableObject {
             merge(storedEntries)
         }
         if wasClearedBeforeLoading || !entries.isEmpty {
-            persist()
+            noteEntriesChanged(immediate: true)
+        } else {
+            rebuildIndex()
         }
     }
 
     private func merge(_ storedEntries: [HistoryEntry]) {
         var merged = Array(storedEntries.prefix(Self.pageCap))
+        var mergedIndex: [String: Int] = [:]
+        mergedIndex.reserveCapacity(merged.count)
+        for (index, entry) in merged.enumerated() {
+            mergedIndex[entry.urlKey] = index
+        }
         for local in entries.reversed() {
-            if let index = merged.firstIndex(where: { $0.id == local.id }) {
+            if let index = mergedIndex[local.urlKey] {
                 var previous = merged.remove(at: index)
                 previous.visitCount += local.visitCount
                 previous.title = local.title
                 previous.lastVisited = local.lastVisited
+                previous.urlKey = local.urlKey
                 merged.insert(previous, at: 0)
+                mergedIndex.removeAll(keepingCapacity: true)
+                for (position, entry) in merged.enumerated() {
+                    mergedIndex[entry.urlKey] = position
+                }
             } else {
                 merged.insert(local, at: 0)
+                mergedIndex.removeAll(keepingCapacity: true)
+                for (position, entry) in merged.enumerated() {
+                    mergedIndex[entry.urlKey] = position
+                }
             }
         }
         entries = Array(merged.prefix(Self.pageCap))
