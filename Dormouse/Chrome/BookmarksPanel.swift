@@ -9,24 +9,36 @@ struct BookmarksPanel: View {
     @FocusState private var searchFocused: Bool
 
     var body: some View {
-        let visibleBookmarks = filtered
+        let visible = filtered
         VStack(alignment: .leading, spacing: 0) {
-            header
-            if visibleBookmarks.isEmpty {
-                emptyState
+            header(matchCount: visible.count)
+            if visible.isEmpty {
+                LibraryEmptyState(
+                    systemImage: "star",
+                    title: query.isEmpty ? "No bookmarks yet" : "No matches",
+                    message: query.isEmpty
+                        ? "Use the star beside the address to save a favorite."
+                        : "Try a different title or site.",
+                    actionTitle: query.isEmpty ? nil : "Clear Search",
+                    action: query.isEmpty ? nil : { query = "" }
+                )
             } else {
                 ScrollView {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 150, maximum: 220), spacing: 12)], spacing: 12) {
-                        ForEach(visibleBookmarks) { bookmark in
+                    LazyVGrid(
+                        columns: [GridItem(.adaptive(minimum: 160, maximum: 220), spacing: 12)],
+                        spacing: 12
+                    ) {
+                        ForEach(visible) { bookmark in
                             BookmarkCard(bookmark: bookmark) {
-                                tabs.focusPane(tabID)
-                                tabs.newTab(url: bookmark.url, focusOmnibox: false)
+                                open(bookmark)
                             }
                         }
                     }
                     .padding(.horizontal, 20)
+                    .padding(.top, 4)
                     .padding(.bottom, 20)
                 }
+                .scrollBounceBehavior(.basedOnSize)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -40,55 +52,29 @@ struct BookmarksPanel: View {
         }
     }
 
-    private var header: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Bookmarks")
-                .font(.system(size: 22, weight: .semibold))
-            Text("Favorites saved on this Mac.")
-                .font(.system(size: 12))
-                .foregroundStyle(.secondary)
-            HStack(spacing: 6) {
-                Image(systemName: "magnifyingglass")
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(.secondary)
-                TextField("Search bookmarks", text: $query)
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 13))
-                    .focused($searchFocused)
+    private func header(matchCount: Int) -> some View {
+        let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let summary: String? = needle.isEmpty
+            ? nil
+            : (matchCount == 1 ? "1 match" : "\(matchCount.formatted()) matches")
+        return LibraryHeader(
+            title: "Bookmarks",
+            subtitle: "Favorites saved on this Mac.",
+            systemImage: "star",
+            count: manager.bookmarks.isEmpty ? nil : manager.bookmarks.count.formatted(),
+            error: manager.storageError,
+            query: $query,
+            prompt: "Search bookmarks",
+            summary: summary,
+            focused: $searchFocused,
+            onSubmit: {
+                guard !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                      let bookmark = filtered.first else { return }
+                open(bookmark)
             }
-            .padding(.horizontal, 10)
-            .frame(height: 32)
-            .background(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(Color.primary.opacity(0.05))
-            )
-            if let storageError = manager.storageError {
-                Text(storageError)
-                    .font(.caption)
-                    .foregroundStyle(.red)
-            }
+        ) {
+            EmptyView()
         }
-        .padding(.horizontal, 20)
-        .padding(.top, 18)
-        .padding(.bottom, 12)
-    }
-
-    private var emptyState: some View {
-        VStack(spacing: 8) {
-            Spacer()
-            Image(systemName: "star")
-                .font(.system(size: 28, weight: .regular))
-                .foregroundStyle(.secondary)
-            Text(query.isEmpty ? "No bookmarks yet" : "No matches")
-                .font(.headline)
-            Text(query.isEmpty
-                 ? "Use the star beside the address to save a favorite."
-                 : "Try a different title or site.")
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-            Spacer()
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private var filtered: [Bookmark] {
@@ -101,46 +87,74 @@ struct BookmarksPanel: View {
         }
     }
 
+    private func open(_ bookmark: Bookmark) {
+        tabs.focusPane(tabID)
+        tabs.newTab(url: bookmark.url, focusOmnibox: false)
+    }
+
     private struct BookmarkCard: View {
         let bookmark: Bookmark
         let open: () -> Void
         @State private var isHovered = false
 
         var body: some View {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(alignment: .top) {
-                    ChromeMonogram(host: bookmark.host, size: 28)
-                    Spacer()
-                    if isHovered {
-                        Button(role: .destructive) {
-                            BookmarkManager.shared.remove(bookmark)
-                        } label: {
-                            Image(systemName: "trash")
-                                .frame(width: 16, height: 16)
-                        }
-                        .buttonStyle(.borderless)
-                        .help("Remove bookmark")
+            ZStack(alignment: .topTrailing) {
+                Button(action: open) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        ChromeMonogram(host: bookmark.host, size: 28)
+                        Text(bookmark.title)
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(.primary)
+                            .lineLimit(2)
+                            .multilineTextAlignment(.leading)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                        Text(bookmark.host)
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .frame(maxWidth: .infinity, alignment: .leading)
                     }
+                    .padding(12)
+                    .frame(height: 118)
+                    .frame(maxWidth: .infinity, alignment: .topLeading)
+                    .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                 }
-                Text(bookmark.title)
-                    .font(.system(size: 13, weight: .semibold))
-                    .lineLimit(2)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                Text(bookmark.host)
-                    .font(.system(size: 11))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
+                .buttonStyle(.plain)
+                .help(bookmark.url.absoluteString)
+
+                if isHovered {
+                    Button {
+                        BookmarkManager.shared.remove(bookmark)
+                    } label: {
+                        Image(systemName: "trash")
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 22, height: 22)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.borderless)
+                    .help("Remove bookmark")
+                    .padding(8)
+                }
             }
-            .padding(12)
-            .frame(height: 112)
-            .frame(maxWidth: .infinity, alignment: .topLeading)
             .background(
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(isHovered ? Color.primary.opacity(0.08) : Color.primary.opacity(0.04))
+                    .fill(isHovered ? Color.primary.opacity(0.07) : Color.primary.opacity(0.04))
             )
-            .contentShape(Rectangle())
-            .onTapGesture(perform: open)
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .strokeBorder(Color.primary.opacity(isHovered ? 0.14 : 0.06), lineWidth: 1)
+            )
+            .frame(maxWidth: .infinity, alignment: .topLeading)
             .onHover { isHovered = $0 }
+            .contextMenu {
+                Button("Open in New Tab", action: open)
+                Button("Copy Link") { LibraryChrome.copy(bookmark.url.absoluteString) }
+                Divider()
+                Button("Remove Bookmark", role: .destructive) {
+                    BookmarkManager.shared.remove(bookmark)
+                }
+            }
         }
     }
 }

@@ -30,6 +30,7 @@
 		C0C721C433E49B09930A3251 /* DownloadManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6A78E0FE1980C290C9BF0DFD /* DownloadManager.swift */; };
 		C42E8DD5CD12B9CA60FD5917 /* LocationBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = 58E4C9C97BEB3C623B312A91 /* LocationBar.swift */; };
 		D9DF047E683FB06206DE25AB /* TabBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = 64A83345311FEA01F7B952F0 /* TabBar.swift */; };
+		DBB65F6AC5DBF4F6E82B79EC /* LibraryChrome.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5CE1DCB785B4C6E2705338E9 /* LibraryChrome.swift */; };
 		E387278EAA50F0483BC65BE1 /* BrowserPreferences.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D3D6611D12865543628E6A1 /* BrowserPreferences.swift */; };
 		E8530C030ECBB6ED3D32FADA /* FocusedBrowser.swift in Sources */ = {isa = PBXBuildFile; fileRef = B5DDD57925E572D5F2D15987 /* FocusedBrowser.swift */; };
 		EA493B1E25A29DB5BF65DC04 /* DormouseApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9248DD7FDF27D7351BB9E92F /* DormouseApp.swift */; };
@@ -49,6 +50,7 @@
 		58E4C9C97BEB3C623B312A91 /* LocationBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocationBar.swift; sourceTree = "<group>"; };
 		59A4CF787F2428ABF8B4FBA2 /* Dormouse.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Dormouse.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		5BF2CC13C1C916FC07DA40DA /* LocationResolver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocationResolver.swift; sourceTree = "<group>"; };
+		5CE1DCB785B4C6E2705338E9 /* LibraryChrome.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryChrome.swift; sourceTree = "<group>"; };
 		5F62848E477E1ADAD0B470F9 /* SplitViewContainer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SplitViewContainer.swift; sourceTree = "<group>"; };
 		64A83345311FEA01F7B952F0 /* TabBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TabBar.swift; sourceTree = "<group>"; };
 		660868011BE9DAEE057F3759 /* WebViewHost.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebViewHost.swift; sourceTree = "<group>"; };
@@ -96,6 +98,7 @@
 				ACE737EA8B4BA78DB03EAC3B /* FaviconStore.swift */,
 				ADA2200D1F3FC869DC553DFF /* FindBar.swift */,
 				7488F8F2D5B7AA86662B283A /* HistoryPanel.swift */,
+				5CE1DCB785B4C6E2705338E9 /* LibraryChrome.swift */,
 				58E4C9C97BEB3C623B312A91 /* LocationBar.swift */,
 				5BF2CC13C1C916FC07DA40DA /* LocationResolver.swift */,
 				64A83345311FEA01F7B952F0 /* TabBar.swift */,
@@ -220,7 +223,9 @@
 			isa = PBXProject;
 			attributes = {
 				BuildIndependentTargetsInParallel = YES;
-				LastUpgradeCheck = 2720;
+				LastUpgradeCheck = 1600;
+				TargetAttributes = {
+				};
 			};
 			buildConfigurationList = 59D2F2503C1AACCE91DB4D60 /* Build configuration list for PBXProject "Dormouse" */;
 			developmentRegion = en;
@@ -274,6 +279,7 @@
 				E8530C030ECBB6ED3D32FADA /* FocusedBrowser.swift in Sources */,
 				06B211DCDBEC40FE0242E210 /* HistoryPanel.swift in Sources */,
 				150E0EDE236557429EE909C4 /* KeyboardShortcuts.swift in Sources */,
+				DBB65F6AC5DBF4F6E82B79EC /* LibraryChrome.swift in Sources */,
 				C42E8DD5CD12B9CA60FD5917 /* LocationBar.swift in Sources */,
 				2E84C3295F57721F22B1E0A7 /* LocationResolver.swift in Sources */,
 				F93CA480657E3AE195F00130 /* PageConfiguration.swift in Sources */,
@@ -296,7 +302,6 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = Dormouse/Dormouse.entitlements;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 121;
 				ENABLE_PREVIEWS = YES;
 				GENERATED_INFO_PLIST_FILE = NO;
 				INFOPLIST_FILE = Dormouse/Info.plist;
@@ -304,7 +309,6 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 1.3.0;
 				PRODUCT_BUNDLE_IDENTIFIER = app.dormouse.browser;
 				SDKROOT = macosx;
 			};
@@ -316,7 +320,6 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = Dormouse/Dormouse.entitlements;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 121;
 				ENABLE_PREVIEWS = YES;
 				GENERATED_INFO_PLIST_FILE = NO;
 				INFOPLIST_FILE = Dormouse/Info.plist;
@@ -324,7 +327,6 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 1.3.0;
 				PRODUCT_BUNDLE_IDENTIFIER = app.dormouse.browser;
 				SDKROOT = macosx;
 			};
@@ -364,7 +366,7 @@
 				CLANG_WARN_UNREACHABLE_CODE = YES;
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				COPY_PHASE_STRIP = YES;
-				CURRENT_PROJECT_VERSION = 114;
+				CURRENT_PROJECT_VERSION = 1;
 				DEAD_CODE_STRIPPING = YES;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				ENABLE_HARDENED_RUNTIME = YES;
@@ -379,12 +381,11 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
-				MARKETING_VERSION = 1.2.3;
+				MARKETING_VERSION = 0.1.0;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				PRODUCT_NAME = Dormouse;
 				SDKROOT = macosx;
-				STRING_CATALOG_GENERATE_SYMBOLS = YES;
 				STRIP_INSTALLED_PRODUCT = YES;
 				SWIFT_COMPILATION_MODE = wholemodule;
 				SWIFT_OPTIMIZATION_LEVEL = "-O";
@@ -426,7 +427,7 @@
 				CLANG_WARN_UNREACHABLE_CODE = YES;
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 114;
+				CURRENT_PROJECT_VERSION = 1;
 				DEAD_CODE_STRIPPING = YES;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				ENABLE_HARDENED_RUNTIME = YES;
@@ -447,13 +448,12 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
-				MARKETING_VERSION = 1.2.3;
+				MARKETING_VERSION = 0.1.0;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
 				PRODUCT_NAME = Dormouse;
 				SDKROOT = macosx;
-				STRING_CATALOG_GENERATE_SYMBOLS = YES;
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
 				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
 				SWIFT_VERSION = 5.10;

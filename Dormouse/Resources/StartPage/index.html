@@ -295,6 +295,53 @@
     input:placeholder-shown + .hint { display: none; }
   }
 
+  .clear {
+    display: none;
+    position: absolute;
+    right: 10px;
+    top: 50%;
+    width: 28px;
+    height: 28px;
+    margin-top: -14px;
+    place-items: center;
+    border: 0;
+    padding: 0;
+    appearance: none;
+    -webkit-appearance: none;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--icon);
+    cursor: pointer;
+  }
+
+  input:not(:placeholder-shown) { padding-right: 46px; }
+
+  input:not(:placeholder-shown) ~ .clear { display: grid; }
+
+  .clear:hover { background: var(--kbd); color: var(--fg); }
+
+  .hints {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 8px 18px;
+    margin: 22px 0 0;
+    padding: 0;
+    list-style: none;
+    color: var(--muted);
+    font-size: 12px;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+
+  .hints li {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .hints kbd { font-size: 11px; }
+
   @media (max-height: 480px) {
     main { padding: 20px 20px 8vh; }
     .plate { width: 88px; height: 88px; border-radius: 20px; }
@@ -304,6 +351,7 @@
     .meta { margin-top: 8px; }
     form { margin-top: 16px; }
     input { height: 44px; }
+    .hints { display: none; }
   }
 
   @media (prefers-reduced-motion: reduce) {
@@ -355,14 +403,26 @@
         </svg>
         <input id="q" type="text" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="Search the web, or type an address" aria-label="Search the web, or type an address">
         <span class="hint" aria-hidden="true"><kbd>⏎</kbd></span>
+        <button type="button" class="clear" id="clear" aria-label="Clear" tabindex="-1">
+          <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+            <path d="M4 4 L12 12 M12 4 L4 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+          </svg>
+        </button>
       </label>
     </form>
+    <ul class="hints" aria-label="Shortcuts">
+      <li><kbd>⌘L</kbd> Address</li>
+      <li><kbd>⌘T</kbd> New tab</li>
+      <li><kbd>⌘Y</kbd> History</li>
+      <li><kbd>⌘D</kbd> Bookmark</li>
+    </ul>
   </div>
 </main>
 <script>
   (function () {
     var field = document.getElementById("q");
     var form = document.getElementById("go");
+    var clear = document.getElementById("clear");
     var config = window.__DORMOUSE_START__ || {};
     var params = new URLSearchParams(location.search);
     var engine = params.get("engine") || config.engine || "the web";
@@ -370,6 +430,14 @@
     var label = "Search " + engine + ", or type an address";
     field.placeholder = label;
     field.setAttribute("aria-label", label);
+
+    clear.addEventListener("mousedown", function (event) {
+      event.preventDefault();
+    });
+    clear.addEventListener("click", function () {
+      field.value = "";
+      field.focus();
+    });
 
     function post(message) {
       if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.dormouse) {

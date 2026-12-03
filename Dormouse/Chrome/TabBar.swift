@@ -207,10 +207,14 @@ struct TabBar: View {
 
     private var sidebar: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 4) {
+            HStack(spacing: 6) {
                 Text("Tabs")
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(palette.secondaryLabel)
+                Text(tabs.tabs.count.formatted())
+                    .font(.system(size: 11, weight: .medium))
+                    .monospacedDigit()
+                    .foregroundStyle(palette.tertiaryLabel)
                 if tabs.activeTab?.isPrivate == true {
                     Image(systemName: "eye.slash")
                         .font(.system(size: 10, weight: .semibold))
@@ -455,7 +459,8 @@ private struct ActiveTabSlot: View {
     let palette: ChromePalette
     @Binding var draggingTabID: UUID?
     var onOpenInNewWindow: () -> Void
-    @State private var hovering = false
+    @State private var hoveringSlot = false
+    @State private var hoveringMark = false
     @State private var hoveringClose = false
 
     var body: some View {
@@ -485,7 +490,7 @@ private struct ActiveTabSlot: View {
                 .background(OmniboxFrameReporter())
         }
         .opacity(draggingTabID == tab.id ? 0.4 : 1)
-        .onHover { hovering = $0 }
+        .onHover { hoveringSlot = $0 }
         .onDrop(of: [TabDrag.utType], delegate: TabReorderDropDelegate(
             targetID: tab.id,
             draggingTabID: $draggingTabID,
@@ -493,32 +498,24 @@ private struct ActiveTabSlot: View {
                 tabs.moveTab(from: source, to: tab.id)
             }
         ))
-        .help(tabHelp)
+        .help(tab.statusHelp)
         .overlay {
             CommandClickCatcher(action: onOpenInNewWindow)
                 .allowsHitTesting(false)
         }
     }
 
-    private var showsLeadingMark: Bool {
-        hovering || tab.page != .web || tab.url != nil
+    /// A loaded tab keeps its site icon. Close only covers that icon while the
+    /// pointer is on it, so moving across the address field doesn't turn the
+    /// favicon into an X. A blank tab has no icon, so hovering the field is enough.
+    private var showsCloseOnMark: Bool {
+        let blank = tab.page == .web && tab.url == nil
+        if blank { return hoveringSlot || hoveringMark || hoveringClose }
+        return hoveringMark || hoveringClose
     }
 
-    private var tabHelp: String {
-        let base: String
-        if tab.page == .history {
-            base = "History"
-        } else if tab.page == .downloads {
-            base = "Downloads"
-        } else if tab.page == .bookmarks {
-            base = "Bookmarks"
-        } else if let host = tab.url?.host, !tab.title.isEmpty {
-            base = "\(tab.title) — \(host)"
-        } else {
-            base = tab.title.isEmpty ? "New Tab" : tab.title
-        }
-        guard tab.isSuspended else { return base }
-        return "\(base) — loads when opened"
+    private var showsLeadingMark: Bool {
+        showsCloseOnMark || tab.page != .web || tab.url != nil
     }
 
     @ViewBuilder
@@ -526,12 +523,12 @@ private struct ActiveTabSlot: View {
         if showsLeadingMark {
             ZStack {
                 TabGlyph(tab: tab, palette: palette)
-                    .opacity(hovering ? 0 : 1)
+                    .opacity(showsCloseOnMark ? 0 : (tab.isSuspended ? 0.5 : 1))
                     .onDrag {
                         draggingTabID = tab.id
                         return TabDrag.provider(for: tab.id)
                     }
-                if hovering {
+                if showsCloseOnMark {
                     Button {
                         tabs.closeTab(tab.id)
                     } label: {
@@ -548,6 +545,7 @@ private struct ActiveTabSlot: View {
                 }
             }
             .frame(width: 16, height: 16)
+            .onHover { hoveringMark = $0 }
         }
     }
 }
@@ -571,7 +569,7 @@ struct ToolbarTrailingActions: View {
             }
             ChromeIconButton(
                 systemName: tabs.useVerticalTabs ? "rectangle.topthird.inset.filled" : "sidebar.left",
-                help: "Toggle sidebar",
+                help: tabs.useVerticalTabs ? "Hide Sidebar (⌘⇧B)" : "Show Sidebar (⌘⇧B)",
                 foreground: palette.secondaryLabel,
                 hoverFill: palette.hover
             ) {
@@ -631,23 +629,34 @@ struct ChromeOverflowMenu: NSViewRepresentable {
             let menu = NSMenu()
             menu.autoenablesItems = false
             actions.removeAll()
-            func add(_ title: String, enabled: Bool = true, _ action: @escaping () -> Void) {
-                let item = NSMenuItem(title: title, action: #selector(run(_:)), keyEquivalent: "")
+            func add(
+                _ title: String,
+                key: String = "",
+                modifiers: NSEvent.ModifierFlags = .command,
+                enabled: Bool = true,
+                _ action: @escaping () -> Void
+            ) {
+                let item = NSMenuItem(title: title, action: #selector(run(_:)), keyEquivalent: key)
+                if !key.isEmpty {
+                    item.keyEquivalentModifierMask = modifiers
+                }
                 item.target = self
                 item.tag = actions.count
                 item.isEnabled = enabled
                 actions[item.tag] = action
                 menu.addItem(item)
             }
-            add("New Tab") { [weak self] in self?.tabs.newTab() }
-            add("New Private Tab") { [weak self] in self?.tabs.newTab(privateBrowsing: true) }
+            add("New Tab", key: "t") { [weak self] in self?.tabs.newTab() }
+            add("New Private Tab", key: "n", modifiers: [.command, .shift]) { [weak self] in
+                self?.tabs.newTab(privateBrowsing: true)
+            }
             add("Home") { [weak self] in self?.tabs.goHome() }
             menu.addItem(.separator())
-            add("Find…") { [weak self] in
+            add("Find…", key: "f") { [weak self] in
                 guard let self else { return }
                 NotificationCenter.default.post(name: .dormouseToggleFindBar, object: self.tabs)
             }
-            add("History") { [weak self] in
+            add("History", key: "y") { [weak self] in
                 guard let self else { return }
                 NotificationCenter.default.post(name: .dormouseShowHistory, object: self.tabs)
             }
@@ -655,25 +664,25 @@ struct ChromeOverflowMenu: NSViewRepresentable {
                 guard let self else { return }
                 NotificationCenter.default.post(name: .dormouseShowBookmarks, object: self.tabs)
             }
-            add("Downloads") { [weak self] in
+            add("Downloads", key: "j") { [weak self] in
                 guard let self else { return }
                 NotificationCenter.default.post(name: .dormouseShowDownloads, object: self.tabs)
             }
-            add("Zoom In") { [weak self] in self?.tabs.adjustZoom(0.1) }
-            add("Zoom Out") { [weak self] in self?.tabs.adjustZoom(-0.1) }
-            add("Actual Size") { [weak self] in self?.tabs.resetZoom() }
+            add("Zoom In", key: "+") { [weak self] in self?.tabs.adjustZoom(0.1) }
+            add("Zoom Out", key: "-") { [weak self] in self?.tabs.adjustZoom(-0.1) }
+            add("Actual Size", key: "0") { [weak self] in self?.tabs.resetZoom() }
             menu.addItem(.separator())
-            add(tabs.isSplitViewEnabled ? "Exit Split View" : "Split View") { [weak self] in
+            add(tabs.isSplitViewEnabled ? "Exit Split View" : "Split View", key: "s", modifiers: [.command, .shift]) { [weak self] in
                 self?.tabs.toggleSplitView()
             }
-            add(tabs.useVerticalTabs ? "Hide Sidebar" : "Show Sidebar") { [weak self] in
+            add(tabs.useVerticalTabs ? "Hide Sidebar" : "Show Sidebar", key: "b", modifiers: [.command, .shift]) { [weak self] in
                 self?.tabs.useVerticalTabs.toggle()
             }
             menu.addItem(.separator())
-            add("Copy Current URL", enabled: tabs.activeTab?.url != nil) { [weak self] in
+            add("Copy Current URL", key: "c", modifiers: [.command, .shift], enabled: tabs.activeTab?.url != nil) { [weak self] in
                 self?.tabs.copyActiveURL()
             }
-            add("Settings…") {
+            add("Settings…", key: ",") {
                 NSApp.sendAction(Selector(("showSettingsWindow:")), to: nil, from: nil)
             }
             menu.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.height + 2), in: sender)
@@ -1086,7 +1095,7 @@ private struct ChromeTab: View {
         HStack(spacing: 6) {
             ZStack {
                 TabGlyph(tab: tab, palette: palette)
-                    .opacity(placement == .top && showsClose ? 0 : 1)
+                    .opacity(placement == .top && showsClose ? 0 : (tab.isSuspended ? 0.5 : 1))
                 if placement == .top && showsClose {
                     closeButton
                 }
@@ -1096,17 +1105,22 @@ private struct ChromeTab: View {
             Text(tab.title.isEmpty ? "New Tab" : tab.title)
                 .lineLimit(1)
                 .font(.system(size: placement == .sidebar ? 13 : 12, weight: selected ? .medium : .regular))
-                .foregroundStyle(palette.label.opacity(selected ? 1 : 0.72))
+                .foregroundStyle(palette.label.opacity(titleOpacity))
 
             Spacer(minLength: 0)
+
+            if placement == .top {
+                topTrailingMark
+            }
+
+            if placement == .sidebar && tab.isPrivate {
+                privateMark
+            }
 
             if placement == .sidebar && showsClose {
                 closeButton
             } else if placement == .sidebar && tab.isLoading {
-                Circle()
-                    .fill(Color.accentColor)
-                    .frame(width: 6, height: 6)
-                    .frame(width: 16, height: 16)
+                loadingDot
             }
         }
         .padding(.horizontal, placement == .sidebar ? 8 : 8)
@@ -1118,7 +1132,7 @@ private struct ChromeTab: View {
         )
         .background(tabBackground)
         .contentShape(Rectangle())
-        .help(tabHelp)
+        .help(tab.statusHelp)
         .onTapGesture {
             if CommandClickCatcher.isCommandClick {
                 onOpenInNewWindow()
@@ -1148,6 +1162,36 @@ private struct ChromeTab: View {
         }
     }
 
+    private var titleOpacity: Double {
+        if tab.isSuspended { return selected ? 0.72 : 0.48 }
+        return selected ? 1 : 0.72
+    }
+
+    @ViewBuilder
+    private var topTrailingMark: some View {
+        if tab.isLoading {
+            loadingDot
+        } else if tab.isPrivate {
+            privateMark
+        }
+    }
+
+    private var loadingDot: some View {
+        Circle()
+            .fill(Color.accentColor)
+            .frame(width: 6, height: 6)
+            .frame(width: 12, height: 16)
+            .accessibilityHidden(true)
+    }
+
+    private var privateMark: some View {
+        Image(systemName: "eye.slash")
+            .font(.system(size: 9, weight: .semibold))
+            .foregroundStyle(palette.secondaryLabel)
+            .frame(width: 12, height: 16)
+            .accessibilityHidden(true)
+    }
+
     private var closeButton: some View {
         Button(action: onClose) {
             Image(systemName: "xmark")
@@ -1160,23 +1204,6 @@ private struct ChromeTab: View {
         .buttonStyle(.plain)
         .onHover { hoveringClose = $0 }
         .help("Close Tab")
-    }
-
-    private var tabHelp: String {
-        let base: String
-        if tab.page == .history {
-            base = "History"
-        } else if tab.page == .downloads {
-            base = "Downloads"
-        } else if tab.page == .bookmarks {
-            base = "Bookmarks"
-        } else if let host = tab.url?.host, !tab.title.isEmpty {
-            base = "\(tab.title) — \(host)"
-        } else {
-            base = tab.title.isEmpty ? "New Tab" : tab.title
-        }
-        guard tab.isSuspended else { return base }
-        return "\(base) — loads when opened"
     }
 
     @ViewBuilder

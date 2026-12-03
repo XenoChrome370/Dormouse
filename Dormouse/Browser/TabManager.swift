@@ -45,6 +45,30 @@ struct BrowserTab: Identifiable, Hashable {
         self.isSuspended = isSuspended
         self.page = page
     }
+
+    /// Tooltip for the tab chip. Private, loading, and suspended states are
+    /// part of the label so the icons can stay decorative.
+    var statusHelp: String {
+        let base: String
+        switch page {
+        case .history:
+            base = "History"
+        case .downloads:
+            base = "Downloads"
+        case .bookmarks:
+            base = "Bookmarks"
+        case .web:
+            if let host = url?.host, !title.isEmpty {
+                base = "\(title) — \(host)"
+            } else {
+                base = title.isEmpty ? "New Tab" : title
+            }
+        }
+        let named = isPrivate ? "Private · \(base)" : base
+        if isSuspended { return "\(named) — loads when opened" }
+        if isLoading { return "\(named) — loading" }
+        return named
+    }
 }
 
 /// A tab pulled out of one window, waiting for the next browser window to adopt it.

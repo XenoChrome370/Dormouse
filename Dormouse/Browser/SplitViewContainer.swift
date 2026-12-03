@@ -7,6 +7,10 @@ struct SplitViewContainer: View {
     @State private var hoveringDivider = false
     @State private var dragStartRatio: CGFloat?
 
+    private var well: Color {
+        ChromePalette.resolve(isPrivate: tabs.activeTab?.isPrivate == true).bar
+    }
+
     var body: some View {
         Group {
             if tabs.isSplitViewEnabled,
@@ -31,7 +35,7 @@ struct SplitViewContainer: View {
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                             .animation(nil, value: tabs.activeTabID)
                     }
-                    .background(Color(nsColor: .windowBackgroundColor))
+                    .background(well)
                 }
             } else if let id = tabs.activeTabID {
                 page(for: id)
@@ -39,7 +43,7 @@ struct SplitViewContainer: View {
                     .animation(nil, value: tabs.activeTabID)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                Color(nsColor: .windowBackgroundColor)
+                well
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
@@ -69,7 +73,7 @@ struct SplitViewContainer: View {
                 tabs.focusPane(id)
             }
         } else {
-            Color(nsColor: .windowBackgroundColor)
+            well
                 .overlay(alignment: .top) { focusMark(focusStripe) }
         }
     }
@@ -88,14 +92,10 @@ struct SplitViewContainer: View {
         let active = hoveringDivider || dragStartRatio != nil
         return ZStack {
             Rectangle()
-                .fill(Color(nsColor: .windowBackgroundColor))
-            Rectangle()
-                .fill(Color(nsColor: .separatorColor))
-                .frame(width: 1)
-                .opacity(active ? 0 : 1)
-            RoundedRectangle(cornerRadius: 1, style: .continuous)
-                .fill(Color.accentColor.opacity(active ? 0.9 : 0))
-                .frame(width: 2, height: 36)
+                .fill(well)
+            RoundedRectangle(cornerRadius: 1.5, style: .continuous)
+                .fill(active ? Color.accentColor : Color.primary.opacity(0.28))
+                .frame(width: active ? 3 : 2, height: active ? 44 : 28)
         }
         .frame(width: 6)
         .frame(maxHeight: .infinity)

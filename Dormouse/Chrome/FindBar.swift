@@ -5,6 +5,7 @@ import WebKit
 struct FindBar: View {
     @ObservedObject var tabs: TabManager
     @Binding var isPresented: Bool
+    var palette: ChromePalette = .standard
     @FocusState private var focused: Bool
     @State private var query = ""
     @State private var matchFound: Bool?
@@ -13,21 +14,36 @@ struct FindBar: View {
     @State private var searchedWebView: WKWebView?
 
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 6) {
             Image(systemName: "magnifyingglass")
                 .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(palette.secondaryLabel)
 
             TextField("Find in page", text: $query)
                 .textFieldStyle(.plain)
                 .font(.system(size: 13))
+                .foregroundStyle(palette.label)
                 .focused($focused)
                 .onSubmit { find(backwards: false) }
+
+            if !query.isEmpty {
+                Button {
+                    query = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 12))
+                        .foregroundStyle(palette.tertiaryLabel)
+                        .frame(width: 22, height: 22)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("Clear")
+            }
 
             if let matchFound {
                 Text(matchFound ? "Found" : "No matches")
                     .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(matchFound ? AnyShapeStyle(.secondary) : AnyShapeStyle(Color.orange))
+                    .foregroundStyle(matchFound ? AnyShapeStyle(palette.secondaryLabel) : AnyShapeStyle(Color.orange))
                     .frame(minWidth: 72, alignment: .trailing)
                     .transition(.opacity)
             }
@@ -36,34 +52,46 @@ struct FindBar: View {
                 ChromeIconButton(
                     systemName: "chevron.up",
                     help: "Previous (⇧⌘G)",
-                    disabled: query.isEmpty
+                    disabled: query.isEmpty,
+                    foreground: palette.secondaryLabel,
+                    disabledForeground: palette.tertiaryLabel,
+                    hoverFill: palette.hover
                 ) {
                     find(backwards: true)
                 }
                 ChromeIconButton(
                     systemName: "chevron.down",
                     help: "Next (⌘G)",
-                    disabled: query.isEmpty
+                    disabled: query.isEmpty,
+                    foreground: palette.secondaryLabel,
+                    disabledForeground: palette.tertiaryLabel,
+                    hoverFill: palette.hover
                 ) {
                     find(backwards: false)
                 }
             }
 
-            ChromeIconButton(systemName: "xmark", help: "Close (⎋)") {
+            ChromeIconButton(
+                systemName: "xmark",
+                help: "Close (⎋)",
+                foreground: palette.secondaryLabel,
+                hoverFill: palette.hover
+            ) {
                 dismiss()
             }
         }
-        .padding(.horizontal, 10)
+        .padding(.leading, 10)
+        .padding(.trailing, 4)
         .padding(.vertical, 4)
-        .frame(maxWidth: 360)
+        .frame(maxWidth: 380)
         .background(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(ChromeTheme.findBarBackground)
-                .shadow(color: Color.black.opacity(0.12), radius: 8, y: 2)
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(palette.panel)
+                .shadow(color: Color.black.opacity(palette.isPrivate ? 0.35 : 0.12), radius: 8, y: 2)
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .strokeBorder(Color.primary.opacity(0.1), lineWidth: 1)
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(palette.separator, lineWidth: 1)
         )
         .onAppear {
             focused = true

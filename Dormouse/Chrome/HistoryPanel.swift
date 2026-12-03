@@ -8,28 +8,27 @@ struct HistoryPanel: View {
 
     @State private var query = ""
     @State private var hoveredID: String?
+    @State private var selectedID: String?
+    @State private var keyboardToken = 0
+    @State private var confirmClear = false
     @FocusState private var searchFocused: Bool
 
     var body: some View {
+        let visible = filtered
         VStack(alignment: .leading, spacing: 0) {
-            header
-            if sections.isEmpty {
-                emptyState
+            header(matchCount: visible.count)
+            if visible.isEmpty {
+                LibraryEmptyState(
+                    systemImage: "clock",
+                    title: query.isEmpty ? "No history yet" : "No matches",
+                    message: query.isEmpty
+                        ? "Pages you visit show up here."
+                        : "Try a different title or site.",
+                    actionTitle: query.isEmpty ? nil : "Clear Search",
+                    action: query.isEmpty ? nil : { query = "" }
+                )
             } else {
-                ScrollView {
-                    LazyVStack(spacing: 0, pinnedViews: [.sectionHeaders]) {
-                        ForEach(sections) { section in
-                            Section {
-                                ForEach(section.entries) { entry in
-                                    row(entry)
-                                }
-                            } header: {
-                                sectionHeader(section.title)
-                            }
-                        }
-                    }
-                    .padding(.bottom, 12)
-                }
+                list(visible)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -41,96 +40,116 @@ struct HistoryPanel: View {
         .onChange(of: searchFocused) { _, isFocused in
             if isFocused { tabs.focusPane(tabID) }
         }
+        .onChange(of: query) { _, _ in
+            selectedID = nil
+        }
+        .alert("Clear browsing history?", isPresented: $confirmClear) {
+            Button("Clear History", role: .destructive) {
+                history.clear()
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Removes saved pages from this Mac. Private tabs are never recorded.")
+        }
     }
 
-    private var header: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .firstTextBaseline) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("History")
-                        .font(.system(size: 22, weight: .semibold))
-                    Text("Saved on this Mac, up to 10,000 pages. Private tabs are not listed.")
-                        .font(.system(size: 12))
-                        .foregroundStyle(.secondary)
-                    if let storageError = history.storageError {
-                        Text(storageError)
-                            .font(.caption)
-                            .foregroundStyle(.red)
+    private func header(matchCount: Int) -> some View {
+        let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let summary: String? = needle.isEmpty
+            ? nil
+            : (matchCount == 1 ? "1 match" : "\(matchCount.formatted()) matches")
+        return LibraryHeader(
+            title: "History",
+            subtitle: "Saved on this Mac, up to 10,000 pages. Private tabs are not listed.",
+            systemImage: "clock",
+            count: history.entries.isEmpty ? nil : history.entries.count.formatted(),
+            error: history.storageError,
+            query: $query,
+            prompt: "Search history",
+            summary: summary,
+            focused: $searchFocused,
+            onSubmit: openSelection,
+            onMove: moveSelection
+        ) {
+            Button("Clear", role: .destructive) {
+                confirmClear = true
+            }
+            .controlSize(.small)
+            .disabled(history.entries.isEmpty)
+            .help("Clear browsing history")
+        }
+    }
+
+    private func list(_ visible: [HistoryEntry]) -> some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(spacing: 0, pinnedViews: [.sectionHeaders]) {
+                    ForEach(sections(from: visible)) { section in
+                        Section {
+                            ForEach(section.entries) { entry in
+                                row(entry)
+                            }
+                        } header: {
+                            sectionHeader(section.title, count: section.entries.count)
+                        }
                     }
                 }
-                Spacer()
-                Button("Clear", role: .destructive) {
-                    history.clear()
-                }
-                .disabled(history.entries.isEmpty)
+                .padding(.bottom, 12)
             }
-            HStack(spacing: 6) {
-                Image(systemName: "magnifyingglass")
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(.secondary)
-                TextField("Search history", text: $query)
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 13))
-                    .focused($searchFocused)
+            .scrollBounceBehavior(.basedOnSize)
+            .onChange(of: keyboardToken) { _, _ in
+                guard let selectedID else { return }
+                proxy.scrollTo(selectedID, anchor: .center)
             }
-            .padding(.horizontal, 10)
-            .frame(height: 32)
-            .background(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(Color.primary.opacity(0.05))
-            )
+        }
+    }
+
+    private func sectionHeader(_ title: String, count: Int) -> some View {
+        HStack(spacing: 6) {
+            Text(title)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(.secondary)
+            Text(count.formatted())
+                .font(.system(size: 11, weight: .medium))
+                .monospacedDigit()
+                .foregroundStyle(.tertiary)
+            Spacer(minLength: 0)
         }
         .padding(.horizontal, 20)
-        .padding(.top, 18)
-        .padding(.bottom, 12)
-    }
-
-    private func sectionHeader(_ title: String) -> some View {
-        Text(title)
-            .font(.system(size: 12, weight: .semibold))
-            .foregroundStyle(.secondary)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 20)
-            .padding(.top, 10)
-            .padding(.bottom, 4)
-            .background(Color(nsColor: ChromePalette.windowBackground))
-    }
-
-    private var emptyState: some View {
-        VStack(spacing: 8) {
-            Spacer()
-            Image(systemName: "clock")
-                .font(.system(size: 28, weight: .regular))
-                .foregroundStyle(.secondary)
-            Text(query.isEmpty ? "No history yet" : "No matches")
-                .font(.headline)
-            Text(query.isEmpty
-                 ? "Pages you visit show up here."
-                 : "Try a different title or site.")
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-            Spacer()
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding(.top, 12)
+        .padding(.bottom, 4)
+        .background(Color(nsColor: ChromePalette.windowBackground))
     }
 
     private func row(_ entry: HistoryEntry) -> some View {
         let hovered = hoveredID == entry.id
-        return HStack(spacing: 10) {
-            ChromeMonogram(host: entry.host, size: 22)
+        let selected = selectedID == entry.id
+        return ZStack(alignment: .trailing) {
             Button {
                 open(entry)
             } label: {
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(entry.title)
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
-                    Text(entry.host)
+                HStack(spacing: 10) {
+                    ChromeMonogram(host: entry.host, size: 22)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(entry.title)
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+                        Text(entry.host)
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 8)
+                    Text(entry.lastVisited.formatted(date: .omitted, time: .shortened))
                         .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
+                        .monospacedDigit()
+                        .foregroundStyle(.tertiary)
+                        .opacity(hovered ? 0 : 1)
+                        .frame(width: 64, alignment: .trailing)
                 }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
             }
@@ -138,30 +157,37 @@ struct HistoryPanel: View {
             .help(entry.url.absoluteString)
 
             if hovered {
-                Button(role: .destructive) {
+                Button {
                     history.remove(url: entry.url)
                 } label: {
                     Image(systemName: "trash")
-                        .frame(width: 16, height: 16)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 22, height: 22)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.borderless)
                 .help("Remove from history")
-            } else {
-                Text(entry.lastVisited.formatted(date: .omitted, time: .shortened))
-                    .font(.system(size: 11))
-                    .foregroundStyle(.tertiary)
+                .padding(.trailing, 16)
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 6)
-        .padding(.horizontal, 8)
         .background(
             RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(hovered ? Color.primary.opacity(0.06) : Color.clear)
+                .fill(LibraryChrome.rowFill(selected: selected, hovered: hovered))
         )
-        .padding(.horizontal, 8)
+        .padding(.horizontal, 10)
+        .id(entry.id)
         .onHover { inside in
             hoveredID = inside ? entry.id : (hoveredID == entry.id ? nil : hoveredID)
+            if inside { selectedID = entry.id }
+        }
+        .contextMenu {
+            Button("Open in New Tab") { open(entry) }
+            Button("Copy Link") { LibraryChrome.copy(entry.url.absoluteString) }
+            Divider()
+            Button("Remove from History", role: .destructive) {
+                history.remove(url: entry.url)
+            }
         }
     }
 
@@ -171,8 +197,7 @@ struct HistoryPanel: View {
         var entries: [HistoryEntry]
     }
 
-    private var sections: [HistorySection] {
-        let source = filtered
+    private func sections(from source: [HistoryEntry]) -> [HistorySection] {
         var result: [HistorySection] = []
         result.reserveCapacity(8)
         for entry in source {
@@ -204,6 +229,31 @@ struct HistoryPanel: View {
                 || entry.host.lowercased().contains(needle)
                 || entry.url.absoluteString.lowercased().contains(needle)
         }
+    }
+
+    private func moveSelection(_ delta: Int) {
+        let rows = filtered
+        guard !rows.isEmpty else { return }
+        let index = selectedID.flatMap { id in rows.firstIndex { $0.id == id } }
+        let next: Int
+        if let index {
+            next = min(max(0, index + delta), rows.count - 1)
+        } else {
+            next = delta > 0 ? 0 : rows.count - 1
+        }
+        selectedID = rows[next].id
+        keyboardToken += 1
+    }
+
+    private func openSelection() {
+        let rows = filtered
+        if let selectedID, let entry = rows.first(where: { $0.id == selectedID }) {
+            open(entry)
+            return
+        }
+        let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !needle.isEmpty, let entry = rows.first else { return }
+        open(entry)
     }
 
     private func open(_ entry: HistoryEntry) {

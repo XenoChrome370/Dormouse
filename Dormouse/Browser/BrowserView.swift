@@ -148,14 +148,14 @@ private struct BrowserChrome: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .overlay(alignment: .topTrailing) {
                 if showFindBar {
-                    FindBar(tabs: tabs, isPresented: $showFindBar)
+                    FindBar(tabs: tabs, isPresented: $showFindBar, palette: palette)
                         .padding(.top, 8)
                         .padding(.trailing, 8)
                         .transition(.opacity)
                 }
             }
             .overlay(alignment: .bottomLeading) {
-                StatusBubble(model: tabs.status)
+                StatusBubble(model: tabs.status, palette: palette)
             }
             .animation(.easeOut(duration: 0.12), value: showFindBar)
     }
@@ -295,6 +295,7 @@ struct WindowChromeController: NSViewRepresentable {
 /// Link target under the pointer. Drawn over the page so the web view isn't resized.
 struct StatusBubble: View {
     @ObservedObject var model: StatusModel
+    var palette: ChromePalette
 
     var body: some View {
         if !model.text.isEmpty {
@@ -302,16 +303,17 @@ struct StatusBubble: View {
                 .font(.system(size: 11))
                 .lineLimit(1)
                 .truncationMode(.middle)
-                .foregroundStyle(.primary.opacity(0.88))
+                .foregroundStyle(palette.label)
                 .padding(.horizontal, 8)
-                .padding(.vertical, 3)
+                .padding(.vertical, 4)
                 .background(
                     RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .fill(Color(nsColor: .windowBackgroundColor).opacity(0.94))
+                        .fill(palette.panel)
+                        .shadow(color: Color.black.opacity(palette.isPrivate ? 0.35 : 0.12), radius: 8, y: 2)
                 )
                 .overlay(
                     RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
+                        .strokeBorder(palette.separator, lineWidth: 1)
                 )
                 .frame(maxWidth: 480, alignment: .leading)
                 .padding(10)

@@ -151,25 +151,23 @@ struct LocationBar: View {
             }
 
             if focused && !draft.isEmpty {
-                Button {
+                FieldIconButton(
+                    systemName: "xmark.circle.fill",
+                    help: "Clear",
+                    foreground: palette.tertiaryLabel,
+                    hoverFill: palette.hover
+                ) {
                     draft = ""
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 12))
-                        .foregroundStyle(palette.tertiaryLabel)
                 }
-                .buttonStyle(.plain)
-                .help("Clear")
             } else if hoveringOmnibox || focused, tabs.activeTab?.url != nil {
-                Button {
+                FieldIconButton(
+                    systemName: "doc.on.doc",
+                    help: "Copy URL (⌘⇧C)",
+                    foreground: palette.tertiaryLabel,
+                    hoverFill: palette.hover
+                ) {
                     tabs.copyActiveURL()
-                } label: {
-                    Image(systemName: "doc.on.doc")
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(palette.tertiaryLabel)
                 }
-                .buttonStyle(.plain)
-                .help("Copy URL (⌘⇧C)")
             }
 
             if tabs.activeTab?.page == .web, let url = tabs.activeTab?.url {
@@ -260,15 +258,14 @@ struct LocationBar: View {
 
     private func bookmarkButton(for url: URL) -> some View {
         let isBookmarked = bookmarks.contains(url)
-        return Button {
+        return FieldIconButton(
+            systemName: isBookmarked ? "star.fill" : "star",
+            help: isBookmarked ? "Remove Bookmark (⌘D)" : "Add Bookmark (⌘D)",
+            foreground: isBookmarked ? Color.accentColor : palette.tertiaryLabel,
+            hoverFill: palette.hover
+        ) {
             tabs.toggleActiveBookmark()
-        } label: {
-            Image(systemName: isBookmarked ? "star.fill" : "star")
-                .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(isBookmarked ? Color.accentColor : palette.tertiaryLabel)
         }
-        .buttonStyle(.plain)
-        .help(isBookmarked ? "Remove Bookmark (⌘D)" : "Add Bookmark (⌘D)")
     }
 
     private var reloadButton: some View {
@@ -499,6 +496,31 @@ struct LocationBar: View {
     }
 }
 
+/// 22pt hit target for the small glyphs inside the address field.
+private struct FieldIconButton: View {
+    var systemName: String
+    var help: String
+    var foreground: Color
+    var hoverFill: Color
+    var action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: systemName)
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(foreground)
+                .frame(width: 22, height: 22)
+                .background(Circle().fill(hovering ? hoverFill : Color.clear))
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .help(help)
+        .onHover { hovering = $0 }
+        .animation(.easeOut(duration: 0.08), value: hovering)
+    }
+}
+
 struct OmniboxFrameReporter: View {
     var body: some View {
         GeometryReader { geo in
@@ -533,7 +555,8 @@ struct OmniboxSuggestionPanel: View {
                             .font(.system(size: 13))
                             .foregroundStyle(palette.label)
                             .lineLimit(1)
-                        Spacer(minLength: 0)
+                        Spacer(minLength: 8)
+                        returnMark(presenter.highlight == -1)
                     }
                 }
                 .onHover { inside in
@@ -541,6 +564,14 @@ struct OmniboxSuggestionPanel: View {
                         publishAfterUpdate { presenter.highlight = -1 }
                     }
                 }
+            }
+
+            if presenter.showsSearch, !presenter.suggestions.isEmpty {
+                Rectangle()
+                    .fill(palette.separator)
+                    .frame(height: 1)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 2)
             }
 
             ForEach(Array(presenter.suggestions.enumerated()), id: \.element.id) { index, match in
@@ -560,7 +591,8 @@ struct OmniboxSuggestionPanel: View {
                                 .lineLimit(1)
                                 .truncationMode(.middle)
                         }
-                        Spacer(minLength: 0)
+                        Spacer(minLength: 8)
+                        returnMark(presenter.highlight == index)
                     }
                 }
                 .onHover { inside in
@@ -592,11 +624,20 @@ struct OmniboxSuggestionPanel: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(
                     RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .fill(selected ? palette.highlight : Color.clear)
+                        .fill(selected ? Color.accentColor.opacity(0.16) : Color.clear)
                 )
                 .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
         }
         .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private func returnMark(_ visible: Bool) -> some View {
+        Image(systemName: "return")
+            .font(.system(size: 10, weight: .semibold))
+            .foregroundStyle(palette.tertiaryLabel)
+            .opacity(visible ? 1 : 0)
+            .accessibilityHidden(true)
     }
 }
 
