@@ -9,6 +9,7 @@ The page renderer is WebKit, the same engine as Safari. Dormouse stays light by 
 - **Tabs** — top bar or a vertical sidebar, split view with two live panes, private tabs, and reopen closed tabs. Background tabs keep their `WKWebView`, scroll position, and back-forward list.
 - **Omnibox** — resolves a typed address to a URL, otherwise searches with Google, Bing, DuckDuckGo, or Startpage. Suggestions use local browsing history.
 - **History** — searchable, persistent local history, capped at 10,000 pages. Private tabs are never recorded.
+- **Bookmarks** — add or remove the active page with the Safari-style star or ⌘D, with a searchable persistent favorites grid. Cards render lazily with text/vector icons only; they do not create WebViews or page thumbnails.
 - **Downloads** — native WebKit downloads with progress, cancel, open/reveal, and a searchable downloads list. Files are stored in the user's Downloads folder.
 - **Find and zoom** — in-page find with ⌘F/⌘G, plus per-tab zoom.
 - **Settings** — search engine and tab layout on General; background-tab unloading, video autoplay, ad blocking status, and history clearing on Performance; a searchable shortcut reference on Shortcuts.
@@ -115,6 +116,7 @@ The same catalog appears in Settings → Shortcuts, where it can be filtered.
 | ⌘G / ⌘⇧G | Find Next / Previous |
 | ⌘Y | History |
 | ⌘J | Downloads |
+| ⌘D | Add/Remove Bookmark |
 | ⌘⇧C | Copy Current URL |
 
 ### View

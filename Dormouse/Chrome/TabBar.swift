@@ -497,6 +497,8 @@ private struct ActiveTabSlot: View {
             base = "History"
         } else if tab.page == .downloads {
             base = "Downloads"
+        } else if tab.page == .bookmarks {
+            base = "Bookmarks"
         } else if let host = tab.url?.host, !tab.title.isEmpty {
             base = "\(tab.title) — \(host)"
         } else {
@@ -635,6 +637,10 @@ struct ChromeOverflowMenu: NSViewRepresentable {
             add("History") { [weak self] in
                 guard let self else { return }
                 NotificationCenter.default.post(name: .dormouseShowHistory, object: self.tabs)
+            }
+            add("Bookmarks") { [weak self] in
+                guard let self else { return }
+                NotificationCenter.default.post(name: .dormouseShowBookmarks, object: self.tabs)
             }
             add("Downloads") { [weak self] in
                 guard let self else { return }
@@ -920,6 +926,11 @@ private struct TabGlyph: View {
                 .font(.system(size: 11))
                 .foregroundStyle(palette.secondaryLabel)
                 .frame(width: 16, height: 16)
+        } else if tab.page == .bookmarks {
+            Image(systemName: "star")
+                .font(.system(size: 11))
+                .foregroundStyle(palette.secondaryLabel)
+                .frame(width: 16, height: 16)
         } else if let image = favicons.images[tab.id] {
             Image(nsImage: image)
                 .resizable()
@@ -1050,6 +1061,8 @@ private struct ChromeTab: View {
             base = "History"
         } else if tab.page == .downloads {
             base = "Downloads"
+        } else if tab.page == .bookmarks {
+            base = "Bookmarks"
         } else if let host = tab.url?.host, !tab.title.isEmpty {
             base = "\(tab.title) — \(host)"
         } else {

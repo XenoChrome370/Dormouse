@@ -32,6 +32,7 @@ enum KeyboardShortcuts {
                 ("⌘⇧G", "Find Previous"),
                 ("⌘Y", "History"),
                 ("⌘J", "Downloads"),
+                ("⌘D", "Add/Remove Bookmark"),
                 ("⌘⇧C", "Copy Current URL"),
             ]
         ),
@@ -183,6 +184,11 @@ struct BrowserCommands: Commands {
             }
             .keyboardShortcut("c", modifiers: [.command, .shift])
 
+            Button("Add/Remove Bookmark") {
+                FocusedBrowser.tabs?.toggleActiveBookmark()
+            }
+            .keyboardShortcut("d", modifiers: .command)
+
             Divider()
 
             Button("Zoom In") {
@@ -211,6 +217,16 @@ struct BrowserCommands: Commands {
                 FocusedBrowser.tabs?.useVerticalTabs.toggle()
             }
             .keyboardShortcut("b", modifiers: [.command, .shift])
+        }
+
+        CommandMenu("Bookmarks") {
+            Button("Show All Bookmarks") {
+                if let tabs = FocusedBrowser.tabs {
+                    NotificationCenter.default.post(name: .dormouseShowBookmarks, object: tabs)
+                } else {
+                    NotificationCenter.default.post(name: .dormouseShowBookmarks, object: nil)
+                }
+            }
         }
 
         CommandMenu("Downloads") {
@@ -278,6 +294,14 @@ enum BrowserKeyMonitor {
                     return nil
                 }
                 return event
+            }
+
+            // Safari-style add/remove bookmark.
+            if flags == .command, key == "d" {
+                if let tabs = tabsInKeyWindow() {
+                    tabs.toggleActiveBookmark()
+                    return nil
+                }
             }
 
             // Zoom. ⌘+ is Shift+= on a US keyboard, and the menu shortcut does not
