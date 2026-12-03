@@ -122,8 +122,11 @@ final class SessionHistory: ObservableObject {
 
     func suggestions(matching query: String, limit: Int = suggestionCap) -> [HistoryMatch] {
         let needle = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard !needle.isEmpty else { return [] }
-        let ranked = entries.compactMap { entry -> (HistoryEntry, Int)? in
+        guard !needle.isEmpty, limit > 0 else { return [] }
+        var ranked: [(entry: HistoryEntry, score: Int)] = []
+        ranked.reserveCapacity(min(limit, entries.count))
+
+        for entry in entries {
             let title = entry.title.lowercased()
             let host = entry.host.lowercased()
             let path = entry.url.path.lowercased()
@@ -144,15 +147,21 @@ final class SessionHistory: ObservableObject {
             } else if absolute.contains(needle) {
                 score += 20
             }
-            guard score > 0 else { return nil }
+            guard score > 0 else { continue }
             score += min(entry.visitCount, 20)
-            return (entry, score)
+
+            let insertionIndex = ranked.firstIndex { current in
+                score > current.score
+                    || (score == current.score && entry.lastVisited > current.entry.lastVisited)
+            } ?? ranked.endIndex
+            guard insertionIndex < limit else { continue }
+            ranked.insert((entry, score), at: insertionIndex)
+            if ranked.count > limit {
+                ranked.removeLast()
+            }
         }
-        .sorted { lhs, rhs in
-            if lhs.1 != rhs.1 { return lhs.1 > rhs.1 }
-            return lhs.0.lastVisited > rhs.0.lastVisited
-        }
-        return ranked.prefix(limit).map { entry, _ in
+
+        return ranked.map { entry, _ in
             HistoryMatch(
                 url: entry.url,
                 title: entry.title,
