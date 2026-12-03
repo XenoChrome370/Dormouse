@@ -868,6 +868,8 @@ final class TabManager: ObservableObject {
             config = PageConfiguration.makeConfiguration(privateBrowsing: tab.isPrivate)
         }
         PageConfiguration.applyScheduling(config)
+        // Popup configurations are WebKit's, so they do not pass through makeConfiguration.
+        PageConfiguration.applyBrowserIdentity(config)
         loadStates[tab.id] = TabLoadState()
         let coordinator = WebViewNavigator(tabID: tab.id, tabManager: self)
         config.userContentController.addUserScript(PageBridge.statusScript)

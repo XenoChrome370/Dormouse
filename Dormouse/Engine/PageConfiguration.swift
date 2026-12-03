@@ -27,6 +27,7 @@ enum PageConfiguration {
         config.setValue(browsingPool, forKey: "processPool")
         config.websiteDataStore = privateBrowsing ? privateStore() : .default()
         applyScheduling(config)
+        applyBrowserIdentity(config)
         config.allowsAirPlayForMediaPlayback = true
         config.upgradeKnownHostsToHTTPS = true
         return config
@@ -42,6 +43,15 @@ enum PageConfiguration {
         config.preferences.inactiveSchedulingPolicy = .none
         config.mediaTypesRequiringUserActionForPlayback = mediaTypesRequiringUserAction
         config.defaultWebpagePreferences.allowsContentJavaScript = true
+    }
+
+    /// WKWebView's user agent stops at `Gecko)`. Safari continues with
+    /// `Version/<release> Safari/<webkit>`, and Bilibili answers the shorter
+    /// string with its "browser too old" page. The suffix goes through
+    /// `applicationNameForUserAgent`, so WebKit still writes its own prefix
+    /// and the token ends at `Safari/`, which is the shape that page allows.
+    static func applyBrowserIdentity(_ config: WKWebViewConfiguration) {
+        config.applicationNameForUserAgent = browserProductToken
     }
 
     /// Keep video click-to-play as the default; user-started playback continues
@@ -68,6 +78,43 @@ enum PageConfiguration {
         defaults.removeObject(forKey: "WebKitStorageBlockingPolicy")
         defaults.removeObject(forKey: "BlockStoragePolicy")
         defaults.removeObject(forKey: "dormouse.blockThirdPartyCookies")
+    }
+
+    /// Frozen compatibility token already present in `AppleWebKit/`. The Safari
+    /// token uses the same value so the two stay paired.
+    private static let webKitCompatibilityVersion = "605.1.15"
+
+    /// Resolved once. A missing or unreadable Safari bundle falls back to the
+    /// release that shipped with this macOS version.
+    private static let browserProductToken: String = {
+        let version = installedSafariMarketingVersion() ?? approximatedSafariMarketingVersion()
+        return "Version/\(version) Safari/\(webKitCompatibilityVersion)"
+    }()
+
+    private static func installedSafariMarketingVersion() -> String? {
+        let plist = "/Applications/Safari.app/Contents/Info.plist"
+        guard let version = NSDictionary(contentsOfFile: plist)?["CFBundleShortVersionString"] as? String else {
+            return nil
+        }
+        let parts = version.split(separator: ".", omittingEmptySubsequences: false)
+        guard (1...4).contains(parts.count), parts.allSatisfy({ part in
+            !part.isEmpty && part.allSatisfy(\.isNumber)
+        }) else {
+            return nil
+        }
+        return version
+    }
+
+    /// macOS 26 and later number Safari with the OS. macOS 14 shipped Safari 17
+    /// and macOS 15 shipped Safari 18.
+    private static func approximatedSafariMarketingVersion() -> String {
+        let os = ProcessInfo.processInfo.operatingSystemVersion
+        let major = os.majorVersion >= 26 ? os.majorVersion : os.majorVersion + 3
+        var parts = ["\(major)", "\(os.minorVersion)"]
+        if os.patchVersion > 0 {
+            parts.append("\(os.patchVersion)")
+        }
+        return parts.joined(separator: ".")
     }
 
     private static func privateStore() -> WKWebsiteDataStore {
