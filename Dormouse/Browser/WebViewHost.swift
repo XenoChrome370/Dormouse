@@ -31,9 +31,10 @@ private final class WKContainerView: NSView {
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         autoresizingMask = [.width, .height]
-        // The hosting window is already layer-backed. A second page-sized layer
-        // here is another IOSurface the window server has to keep. WKWebView
-        // owns the only surface this container needs.
+        // The hosting window is already layer-backed, so this view gets a layer
+        // too. Never means that layer is not given its own backing store.
+        // WKWebView owns the only surface this container needs.
+        layerContentsRedrawPolicy = .never
     }
 
     @available(*, unavailable)
@@ -42,6 +43,8 @@ private final class WKContainerView: NSView {
     }
 
     func embed(_ webView: WKWebView) {
+        // A background tab was hidden so it would drop its compositor surface.
+        webView.isHidden = false
         if self.webView === webView, webView.superview === self { return }
         self.webView?.removeFromSuperview()
         webView.translatesAutoresizingMaskIntoConstraints = true

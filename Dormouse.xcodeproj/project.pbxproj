@@ -25,7 +25,6 @@
 		A8307BC5B5D380A7891439EF /* Combine.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 1D2346513CE0D59FA667F4A1 /* Combine.framework */; };
 		BAF59E93B80157EE9EC5D71A /* BrowserView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E666488E5D829D7B1FDB5AFE /* BrowserView.swift */; };
 		C42E8DD5CD12B9CA60FD5917 /* LocationBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = 58E4C9C97BEB3C623B312A91 /* LocationBar.swift */; };
-		C8E4A17B2F6D4A90B1C3E5D7 /* FavoritesBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = D9F5B28C307E5BA1C2D4F6E8 /* FavoritesBar.swift */; };
 		D9DF047E683FB06206DE25AB /* TabBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = 64A83345311FEA01F7B952F0 /* TabBar.swift */; };
 		E387278EAA50F0483BC65BE1 /* BrowserPreferences.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D3D6611D12865543628E6A1 /* BrowserPreferences.swift */; };
 		E8530C030ECBB6ED3D32FADA /* FocusedBrowser.swift in Sources */ = {isa = PBXBuildFile; fileRef = B5DDD57925E572D5F2D15987 /* FocusedBrowser.swift */; };
@@ -63,7 +62,6 @@
 		CB2DEFB7086FA8EB464DA329 /* PageConfiguration.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PageConfiguration.swift; sourceTree = "<group>"; };
 		CE109DFCEF455AD3B4DBFAAB /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		D4A12896AFFD43FFF1978A13 /* StartPage */ = {isa = PBXFileReference; lastKnownFileType = folder; name = StartPage; path = Dormouse/Resources/StartPage; sourceTree = SOURCE_ROOT; };
-		D9F5B28C307E5BA1C2D4F6E8 /* FavoritesBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FavoritesBar.swift; sourceTree = "<group>"; };
 		E666488E5D829D7B1FDB5AFE /* BrowserView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrowserView.swift; sourceTree = "<group>"; };
 		E74ACFBD90CDA1F70A7C16D6 /* StartPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StartPage.swift; sourceTree = "<group>"; };
 		F68F9408921329F3DE1EDE07 /* TabManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TabManager.swift; sourceTree = "<group>"; };
@@ -86,7 +84,6 @@
 			isa = PBXGroup;
 			children = (
 				ACE737EA8B4BA78DB03EAC3B /* FaviconStore.swift */,
-				D9F5B28C307E5BA1C2D4F6E8 /* FavoritesBar.swift */,
 				ADA2200D1F3FC869DC553DFF /* FindBar.swift */,
 				7488F8F2D5B7AA86662B283A /* HistoryPanel.swift */,
 				58E4C9C97BEB3C623B312A91 /* LocationBar.swift */,
@@ -258,7 +255,6 @@
 				EA493B1E25A29DB5BF65DC04 /* DormouseApp.swift in Sources */,
 				FF3FECDC4A7E6B01441A0A21 /* FaviconStore.swift in Sources */,
 				3ED66CE1FB87F455523D147B /* FindBar.swift in Sources */,
-				C8E4A17B2F6D4A90B1C3E5D7 /* FavoritesBar.swift in Sources */,
 				E8530C030ECBB6ED3D32FADA /* FocusedBrowser.swift in Sources */,
 				06B211DCDBEC40FE0242E210 /* HistoryPanel.swift in Sources */,
 				150E0EDE236557429EE909C4 /* KeyboardShortcuts.swift in Sources */,
@@ -284,7 +280,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = Dormouse/Dormouse.entitlements;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 106;
+				CURRENT_PROJECT_VERSION = 114;
 				ENABLE_PREVIEWS = YES;
 				GENERATED_INFO_PLIST_FILE = NO;
 				INFOPLIST_FILE = Dormouse/Info.plist;
@@ -292,7 +288,7 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 1.2.1;
+				MARKETING_VERSION = 1.2.3;
 				PRODUCT_BUNDLE_IDENTIFIER = app.dormouse.browser;
 				SDKROOT = macosx;
 				STRING_CATALOG_GENERATE_SYMBOLS = YES;
@@ -305,7 +301,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = Dormouse/Dormouse.entitlements;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 106;
+				CURRENT_PROJECT_VERSION = 114;
 				ENABLE_PREVIEWS = YES;
 				GENERATED_INFO_PLIST_FILE = NO;
 				INFOPLIST_FILE = Dormouse/Info.plist;
@@ -313,7 +309,7 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 1.2.1;
+				MARKETING_VERSION = 1.2.3;
 				PRODUCT_BUNDLE_IDENTIFIER = app.dormouse.browser;
 				SDKROOT = macosx;
 				STRING_CATALOG_GENERATE_SYMBOLS = YES;

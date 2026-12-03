@@ -4,7 +4,6 @@ import SwiftUI
 struct HistoryPanel: View {
     @ObservedObject var tabs: TabManager
     @ObservedObject private var history = SessionHistory.shared
-    @ObservedObject private var preferences = BrowserPreferences.shared
     var tabID: UUID
 
     @State private var query = ""
@@ -34,7 +33,7 @@ struct HistoryPanel: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(Color(nsColor: .windowBackgroundColor))
+        .background(Color(nsColor: ChromePalette.windowBackground))
         .onAppear {
             guard tabs.activeTabID == tabID else { return }
             searchFocused = true
@@ -89,7 +88,7 @@ struct HistoryPanel: View {
             .padding(.horizontal, 20)
             .padding(.top, 10)
             .padding(.bottom, 4)
-            .background(Color(nsColor: .windowBackgroundColor))
+            .background(Color(nsColor: ChromePalette.windowBackground))
     }
 
     private var emptyState: some View {
@@ -111,7 +110,6 @@ struct HistoryPanel: View {
     }
 
     private func row(_ entry: HistoryEntry) -> some View {
-        let pinned = preferences.isPinned(entry.url)
         let hovered = hoveredID == entry.id
         return HStack(spacing: 10) {
             ChromeMonogram(host: entry.host, size: 22)
@@ -134,21 +132,7 @@ struct HistoryPanel: View {
             .buttonStyle(.plain)
             .help(entry.url.absoluteString)
 
-            if hovered || pinned {
-                Button {
-                    if pinned {
-                        preferences.unpin(url: entry.url)
-                    } else {
-                        preferences.pin(url: entry.url, title: entry.title)
-                    }
-                }                 label: {
-                    Image(systemName: pinned ? "star.fill" : "star")
-                        .frame(width: 16, height: 16)
-                }
-                .buttonStyle(.borderless)
-                .disabled(!pinned && !preferences.canPinAnother)
-                .help(pinned ? "Remove from Favorites" : (preferences.canPinAnother ? "Add to Favorites" : "Favorites is full"))
-
+            if hovered {
                 Button(role: .destructive) {
                     history.remove(url: entry.url)
                 } label: {

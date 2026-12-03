@@ -2,16 +2,15 @@
 
 A fast, efficient WebKit browser for **macOS**. SwiftUI chrome, `WKWebView` for pages, and background tabs that stay loaded so switching back does not reload.
 
-The page renderer is WebKit, the same engine as Safari. Dormouse stays quick by keeping each tab's page resident, blocking ads with a content rule list instead of a page script, and keeping the host blocklist compact. A hidden tab is throttled and taken out of the window, so it does not keep a second framebuffer.
+The page renderer is WebKit, the same engine as Safari. Dormouse stays light by keeping each tab's document resident without a spare content process, blocking ads and trackers in the network stack, and suspending idle hidden tabs so their graphics memory can be released. The user agent stays the system WebKit string.
 
 ## Features
 
 - **Tabs** — top bar or a vertical sidebar, split view with two live panes, private tabs, and reopen closed tabs. Background tabs keep their `WKWebView`, scroll position, and back-forward list.
 - **Omnibox** — resolves a typed address to a URL, otherwise searches with Google, Bing, DuckDuckGo, or Startpage. Suggestions come from this launch's session history.
-- **Favorites** — ⌘D pins the current page. The bar under the toolbar reorders by drag, folds extra sites into an overflow menu, and is capped at 200 entries.
 - **History** — a searchable tab list for the current launch, capped at 400 pages. It is memory-only, private tabs are never recorded, and quitting clears it.
 - **Find and zoom** — in-page find with ⌘F/⌘G, plus per-tab zoom.
-- **Settings** — search engine and tab layout on General; background-tab unloading, ad blocking status, and history clearing on Performance; a searchable shortcut reference on Shortcuts.
+- **Settings** — search engine and tab layout on General; background-tab unloading, video autoplay, ad blocking status, and history clearing on Performance; a searchable shortcut reference on Shortcuts.
 
 ## Architecture
 
@@ -19,9 +18,9 @@ The page renderer is WebKit, the same engine as Safari. Dormouse stays quick by 
 Dormouse/                 SwiftUI app
 ├── App/                  Entry, app state, menu commands, settings, preferences
 ├── Browser/              Tab manager, WKWebView hosts, split view, start page, session history
-├── Chrome/               Tab bar, location bar, favorites bar, find bar, history panel, favicons
+├── Chrome/               Tab bar, location bar, find bar, history panel, favicons
 ├── Engine/               WKWebView configuration + content-rule install
-└── Resources/            Bundled blocklist and start-page artwork
+└── Resources/            Bundled blocklist and start page (`StartPage/index.html`)
 
 rust/                     Build-time compiler (not linked into the app)
 ├── src/filter/           EasyList host rules → WebKit content-rule JSON
@@ -32,19 +31,19 @@ scripts/                  Blocklist refresh script
 
 ### Background tabs
 
-Every tab keeps its `WKWebView`. Switching back is the same page, including scroll position and the back-forward list. Hidden pages are not in the window, so only the visible tab — and both split-view panes — hold a compositor surface. Tabs playing audio or video keep running.
+Every tab keeps its `WKWebView`. Switching back is the same page, including scroll position and the back-forward list. Hidden pages are not in the window. Once a hidden page is idle, WebKit suspends it and releases its graphics surfaces; coming back thaws that process instead of loading the page again. Video does not start until you press play, so an autoplaying clip does not pin those surfaces. Audio still plays. Tabs playing media you started, and pages that are still loading, keep running. Only the visible tab — and both split-view panes — hold a compositor surface.
 
 Unloading idle background tabs is off by default. Turn it on in Settings → Performance: the tab you just left stays loaded for a few seconds, then the rest drop their pages. The two most recent unloaded pages still restore scroll position and the back-forward list.
 
-### Favorites and history
+If macOS warns that memory is low, Dormouse clears WebKit's in-memory resource cache and returns free memory to the system. Open pages stay loaded.
 
-Favorites are a JSON file at `Application Support/Dormouse/favorites.json`, so they survive launches and stay separate from the visit log. The start page shows up to eight favorites.
+### History
 
-History is a per-launch, in-memory log. It never touches disk and private tabs are excluded. "Clear History…" in Settings → Performance empties it without changing favorites.
+History is a per-launch, in-memory log. It never touches disk and private tabs are excluded. "Clear History…" in Settings → Performance empties it.
 
 ### Ad blocking
 
-`scripts/update-blocklist.sh` downloads EasyList and keeps 12,000 simple `||host^` network rules, plus the exceptions that cover those hosts. The result is committed at `Dormouse/Resources/Blocker/blocker.json`.
+`scripts/update-blocklist.sh` downloads EasyList and EasyPrivacy and keeps the 45,000 highest-value simple `||host^` network rules, plus the exceptions that cover those hosts. The total stays at or under 50,000 rules, which is what WebKit will compile. Cosmetic filters are left out: they run during style resolution on every page and do not stop the download. The result is committed at `Dormouse/Resources/Blocker/blocker.json`.
 
 At launch the app installs that JSON once through `WKContentRuleListStore`. Later launches reuse WebKit's compiled cache, keyed by a content hash and file stamp. Blocking is a content rule list, not a page script. Turn it off in Settings → Performance.
 
@@ -111,7 +110,6 @@ The same catalog appears in Settings → Shortcuts, where it can be filtered.
 | ⌘G / ⌘⇧G | Find Next / Previous |
 | ⌘Y | History |
 | ⌘⇧C | Copy Current URL |
-| ⌘D | Favorite This Page |
 
 ### View
 
@@ -125,4 +123,4 @@ The same catalog appears in Settings → Shortcuts, where it can be filtered.
 
 ## Performance
 
-Background tabs stay loaded, and ad blocking is a native content-rule list. The user agent is the system WebKit string, so sites stay on the current Safari code path. Private tabs use an in-memory cookie store and are left out of the session log. Session history is capped and memory-only, so the browser's footprint does not grow across a long session.
+Background tabs stay loaded. Idle ones release their graphics memory, and ad and tracker requests are dropped by a native content-rule list before the page can run them. There is no prewarmed spare process and the address field does not open a connection while you type. The user agent is the system WebKit string, so sites stay on the current Safari code path. Private tabs use an in-memory cookie store and are left out of the session log. Session history is capped and memory-only, so the browser's footprint does not grow across a long session.

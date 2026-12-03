@@ -90,6 +90,8 @@ final class TabManager: ObservableObject {
     private var unloadGeneration = 0
     /// A tab was hidden while an unload pass was already running.
     private var unloadPending = false
+    /// A pass that detaches hidden web views is already queued.
+    private var parkScheduled = false
     /// When a tab last left the screen.
     private var lastVisible: [UUID: Date] = [:]
     /// Hidden tabs, oldest first. The last entry is the one just left.
@@ -100,6 +102,7 @@ final class TabManager: ObservableObject {
     /// Tabs currently being checked for playing media, so the timer doesn't ask twice.
     private var suspendChecks: Set<UUID> = []
     private var lazyLoadCancellable: AnyCancellable?
+    private var autoplayCancellable: AnyCancellable?
     /// Find calls are serialized so a clear can't be overwritten by an in-flight search.
     private var findQueue: [(WKWebView, String, Bool, (Bool) -> Void)] = []
     private var findInFlight = false
@@ -131,6 +134,11 @@ final class TabManager: ObservableObject {
                     self.stopUnloadLoop()
                     self.wakeUnloadedTabs()
                 }
+            }
+        }
+        autoplayCancellable = BrowserPreferences.shared.$allowVideoAutoplay.sink { [weak self] _ in
+            Task { @MainActor in
+                self?.applyAutoplayPolicy()
             }
         }
         _ = newTab(privateBrowsing: false)
@@ -620,6 +628,16 @@ final class TabManager: ObservableObject {
         appliedRuleRevision[id] = revision
     }
 
+    /// The configuration flag is read when a page starts. Push it onto views
+    /// that already exist so the setting applies without recreating them.
+    private func applyAutoplayPolicy() {
+        let types = PageConfiguration.mediaTypesRequiringUserAction
+        for webView in webViews.values {
+            guard webView.configuration.mediaTypesRequiringUserActionForPlayback != types else { continue }
+            webView.configuration.mediaTypesRequiringUserActionForPlayback = types
+        }
+    }
+
     private func makeWebView(for tab: BrowserTab, configuration: WKWebViewConfiguration? = nil) -> WKWebView {
         let config: WKWebViewConfiguration
         if let configuration {
@@ -718,8 +736,8 @@ final class TabManager: ObservableObject {
     private func loadStartPage(_ webView: WKWebView, isPrivate: Bool, replace: Bool = false) {
         let engine = BrowserPreferences.shared.searchEngine.title
         // `loadFileURL` pushes a back-forward entry. Reloading the page that is
-        // already showing does not, and still picks up favorites written into
-        // the file since the last load.
+        // already showing does not, and still picks up a start page rewritten
+        // since the last load.
         if replace, let url = webView.url, StartPage.isResourceURL(url) {
             let file = StartPage.prepare(searchEngineName: engine, isPrivate: isPrivate)
             if url.lastPathComponent == file.lastPathComponent {
@@ -739,7 +757,9 @@ final class TabManager: ObservableObject {
         return Set([activeTabID].compactMap { $0 })
     }
 
-    /// Record tabs that just left the screen, then free their processes.
+    /// Record tabs that just left the screen. Optional unloading is separate.
+    /// Hidden pages are detached so WebKit can drop their compositor surfaces
+    /// without discarding the document.
     private func noteVisibilityChange(from previous: Set<UUID>) {
         let visible = visibleTabIDs()
         let now = Date()
@@ -749,6 +769,34 @@ final class TabManager: ObservableObject {
             leaveOrder.append(id)
         }
         scheduleUnload()
+        schedulePark()
+    }
+
+    /// After SwiftUI embeds the tab that just became visible, detach the rest.
+    private func schedulePark() {
+        guard !parkScheduled else { return }
+        parkScheduled = true
+        DispatchQueue.main.async { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.parkScheduled = false
+                self.parkHiddenWebViews()
+            }
+        }
+    }
+
+    /// Leave hidden pages out of the window. Fullscreen, camera, and microphone
+    /// own the view, so those stay where WebKit put them.
+    private func parkHiddenWebViews() {
+        let visible = visibleTabIDs()
+        for (id, webView) in webViews where !visible.contains(id) {
+            if webView.fullscreenState != .notInFullscreen { continue }
+            if webView.cameraCaptureState == .active || webView.microphoneCaptureState == .active { continue }
+            webView.isHidden = true
+            if webView.superview != nil {
+                webView.removeFromSuperview()
+            }
+        }
     }
 
     private func stopUnloadLoop() {
@@ -1167,7 +1215,7 @@ enum PageBridge {
           }, true);
         })();
         """,
-        injectionTime: .atDocumentStart,
+        injectionTime: .atDocumentEnd,
         forMainFrameOnly: true
     )
 }

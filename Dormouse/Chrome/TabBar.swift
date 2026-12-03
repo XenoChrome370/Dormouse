@@ -18,8 +18,6 @@ struct TabBar: View {
     var leadingInset: CGFloat = 8
     /// Distance from the top of the window to the traffic-light center.
     var buttonCenter: CGFloat = 16
-    /// When false, the favorites bar draws the progress line instead.
-    var showsBottomHairline: Bool = true
 
     @State private var hoveredTabID: UUID?
     @State private var draggingTabID: UUID?
@@ -80,9 +78,7 @@ struct TabBar: View {
         .frame(height: barHeight)
         .background(palette.bar)
         .overlay(alignment: .bottom) {
-            if showsBottomHairline {
-                ChromeHairline(progress: tabs, color: palette.separator)
-            }
+            ChromeHairline(progress: tabs, color: palette.separator)
         }
     }
 
@@ -467,7 +463,7 @@ private struct ActiveTabSlot: View {
         .padding(.trailing, 1)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background {
-            let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
+            let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
             shape
                 .fill(omnibox.isFocused ? palette.fieldFocused : palette.field)
                 .overlay(
@@ -476,6 +472,7 @@ private struct ActiveTabSlot: View {
                         lineWidth: omnibox.isFocused ? 1.5 : 1
                     )
                 )
+                .shadow(color: Color.black.opacity(palette.isPrivate ? 0.28 : 0.10), radius: 5, y: 2)
                 .background(OmniboxFrameReporter())
         }
         .opacity(draggingTabID == tab.id ? 0.4 : 1)
@@ -681,6 +678,15 @@ struct ChromePalette {
 
     static let standard = ChromePalette.resolve(isPrivate: false)
 
+    /// Paper in light mode, warm ink in dark mode. The new-tab page sits a step
+    /// darker so the toolbar reads as its own layer.
+    static let windowBackground: NSColor = NSColor(name: nil, dynamicProvider: { appearance in
+        let dark = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+        return dark
+            ? NSColor(srgbRed: 0.137, green: 0.133, blue: 0.125, alpha: 1)
+            : NSColor(srgbRed: 0.953, green: 0.941, blue: 0.910, alpha: 1)
+    })
+
     static func resolve(isPrivate: Bool) -> ChromePalette {
         if isPrivate {
             return ChromePalette(
@@ -700,18 +706,28 @@ struct ChromePalette {
         }
         return ChromePalette(
             isPrivate: false,
-            bar: Color(nsColor: .windowBackgroundColor),
-            field: Color.primary.opacity(0.05),
-            fieldFocused: Color(nsColor: .textBackgroundColor),
-            fieldStroke: Color.primary.opacity(0.08),
-            label: .primary,
-            secondaryLabel: .secondary,
-            tertiaryLabel: Color.primary.opacity(0.38),
-            separator: Color.primary.opacity(0.10),
-            hover: Color.primary.opacity(0.06),
-            highlight: Color.primary.opacity(0.10),
-            panel: Color(nsColor: .windowBackgroundColor)
+            bar: Color(nsColor: windowBackground),
+            field: adaptive(light: (1, 1, 1, 1), dark: (0.180, 0.173, 0.161, 1)),
+            fieldFocused: adaptive(light: (1, 1, 1, 1), dark: (0.216, 0.208, 0.196, 1)),
+            fieldStroke: adaptive(light: (0, 0, 0, 0.16), dark: (1, 1, 1, 0.16)),
+            label: adaptive(light: (0.110, 0.098, 0.086, 1), dark: (0.957, 0.945, 0.918, 1)),
+            secondaryLabel: adaptive(light: (0.110, 0.098, 0.086, 0.58), dark: (0.957, 0.945, 0.918, 0.62)),
+            tertiaryLabel: adaptive(light: (0.110, 0.098, 0.086, 0.38), dark: (0.957, 0.945, 0.918, 0.38)),
+            separator: adaptive(light: (0, 0, 0, 0.14), dark: (1, 1, 1, 0.14)),
+            hover: adaptive(light: (0, 0, 0, 0.05), dark: (1, 1, 1, 0.08)),
+            highlight: adaptive(light: (0, 0, 0, 0.08), dark: (1, 1, 1, 0.12)),
+            panel: adaptive(light: (1, 1, 1, 1), dark: (0.165, 0.157, 0.149, 1))
         )
+    }
+
+    private static func adaptive(
+        light: (CGFloat, CGFloat, CGFloat, CGFloat),
+        dark: (CGFloat, CGFloat, CGFloat, CGFloat)
+    ) -> Color {
+        Color(nsColor: NSColor(name: nil, dynamicProvider: { appearance in
+            let tuple = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? dark : light
+            return NSColor(srgbRed: tuple.0, green: tuple.1, blue: tuple.2, alpha: tuple.3)
+        }))
     }
 
     static func monogramColor(for host: String) -> Color {

@@ -24,7 +24,6 @@ private struct BrowserChrome: View {
     @ObservedObject var tabs: TabManager
     @ObservedObject var contentRules: ContentRuleStore
     @StateObject private var omnibox = OmniboxPresenter()
-    @ObservedObject private var preferences = BrowserPreferences.shared
     @State private var showFindBar = false
     @State private var chromeInsets = WindowChromeInsets()
     @State private var omniboxFrame: CGRect = .zero
@@ -51,14 +50,9 @@ private struct BrowserChrome: View {
                     rulesReady: contentRules.isReady,
                     rulesHelp: contentRules.lastError ?? "Compiling content rules…",
                     leadingInset: chromeInsets.leading,
-                    buttonCenter: chromeInsets.buttonCenter,
-                    showsBottomHairline: preferences.pinnedShortcuts.isEmpty
+                    buttonCenter: chromeInsets.buttonCenter
                 )
                 .modifier(PrivateColorScheme(enabled: isPrivateChrome))
-            }
-            if !preferences.pinnedShortcuts.isEmpty {
-                FavoritesBar(tabs: tabs, palette: palette)
-                    .modifier(PrivateColorScheme(enabled: isPrivateChrome))
             }
             HStack(spacing: 0) {
                 if tabs.useVerticalTabs {
@@ -135,9 +129,7 @@ private struct BrowserChrome: View {
         .frame(height: controlPad + 32 + 6)
         .background(palette.bar)
         .overlay(alignment: .bottom) {
-            if preferences.pinnedShortcuts.isEmpty {
-                ChromeHairline(progress: tabs, color: palette.separator)
-            }
+            ChromeHairline(progress: tabs, color: palette.separator)
         }
     }
 
@@ -262,7 +254,7 @@ struct WindowChromeController: NSViewRepresentable {
             appliedPrivate = isPrivate
             window.backgroundColor = isPrivate
                 ? NSColor(srgbRed: 0.109, green: 0.109, blue: 0.118, alpha: 1)
-                : .windowBackgroundColor
+                : ChromePalette.windowBackground
         }
 
         private func report() {

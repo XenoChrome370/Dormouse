@@ -80,9 +80,9 @@ private enum RuleListFile {
     }
 }
 
-/// Installs a precompiled EasyList host list as a native `WKContentRuleList`.
-/// Blocking happens in WebKit's network stack, so pages fetch fewer ad resources
-/// and do not run a blocker script.
+/// Installs a precompiled EasyList and EasyPrivacy host list as a native
+/// `WKContentRuleList`. Blocking happens in WebKit's network stack, so pages
+/// fetch fewer ad and tracker resources and do not run a blocker script.
 @MainActor
 final class ContentRuleStore: ObservableObject {
     static let shared = ContentRuleStore()

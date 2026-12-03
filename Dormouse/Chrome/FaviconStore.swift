@@ -6,7 +6,6 @@ import WebKit
 ///
 /// Caps are deliberate: 64 hosts, each stored as a 16pt bitmap, ephemeral
 /// URL session with no disk cache. Nothing here survives quitting the app.
-/// Favorites keep their own icon files beside the favorites list.
 @MainActor
 final class FaviconStore: ObservableObject {
     static let shared = FaviconStore()
@@ -61,7 +60,9 @@ final class FaviconStore: ObservableObject {
         hosts[tabID] = host
         jobs[tabID]?.cancel()
         jobs[tabID] = Task { [weak self, weak webView] in
-            guard let self, let webView else { return }
+            // Stay off the load path. Icon script competes with the page's own onload work.
+            do { try await Task.sleep(nanoseconds: 450_000_000) } catch { return }
+            guard let self, let webView, !Task.isCancelled else { return }
             let iconURL = await Self.resolveIconURL(from: webView, page: url)
             guard !Task.isCancelled, let iconURL else { return }
             let data = await Self.loadData(from: iconURL)
@@ -69,9 +70,15 @@ final class FaviconStore: ObservableObject {
             guard self.hosts[tabID] == host else { return }
             self.memory.setObject(image, forKey: host as NSString, cost: 32 * 32 * 4)
             self.images[tabID] = image
-            BookmarkIcons.shared.adopt(image, host: host)
             self.jobs[tabID] = nil
         }
+    }
+
+    /// Drop decoded favicon bytes that are not on screen. Tab icons already
+    /// shown stay put; the next miss fetches again.
+    func releaseTransportCache() {
+        memory.removeAllObjects()
+        Self.session.configuration.urlCache?.removeAllCachedResponses()
     }
 
     func remove(tabID: UUID) {
@@ -79,24 +86,6 @@ final class FaviconStore: ObservableObject {
         jobs[tabID] = nil
         hosts[tabID] = nil
         images.removeValue(forKey: tabID)
-    }
-
-    func cachedImage(for url: URL) -> NSImage? {
-        guard let host = Self.hostKey(url) else { return nil }
-        return memory.object(forKey: host as NSString)
-    }
-
-    /// `/favicon.ico` for a favorite. Same-site only, and the result stays in the memory cache.
-    func fetchIcon(for page: URL) async -> NSImage? {
-        guard let host = Self.hostKey(page) else { return nil }
-        if let cached = memory.object(forKey: host as NSString) {
-            return cached
-        }
-        guard let iconURL = URL(string: "/favicon.ico", relativeTo: page)?.absoluteURL else { return nil }
-        guard Self.isUsableIcon(iconURL, page: page) else { return nil }
-        guard let data = await Self.loadData(from: iconURL), let image = Self.thumbnail(from: data) else { return nil }
-        memory.setObject(image, forKey: host as NSString, cost: 32 * 32 * 4)
-        return image
     }
 
     static func hostKey(_ url: URL?) -> String? {

@@ -12,6 +12,10 @@ final class AppState: ObservableObject {
     init() {
         self.contentRules = ContentRuleStore.shared
         self.preferences = BrowserPreferences.shared
+        // Overlap rule lookup with window creation so the first navigation
+        // already has the list and does not fetch the ads it would block.
+        let rules = contentRules
+        Task { await rules.prepare() }
     }
 
     /// One tab strip + WKWebView set per window — never share across `WindowGroup` scenes.

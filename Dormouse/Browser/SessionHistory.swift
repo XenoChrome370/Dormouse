@@ -23,7 +23,6 @@ struct HistoryMatch: Identifiable, Equatable {
 ///
 /// Caps are deliberate: 400 unique pages, no disk, no bodies, no favicons.
 /// Private tabs never enter the list. Quit drops the process and the log with it.
-/// Favorites are a file in Application Support, not this log.
 @MainActor
 final class SessionHistory: ObservableObject {
     static let shared = SessionHistory()
@@ -73,7 +72,7 @@ final class SessionHistory: ObservableObject {
         entries = next
     }
 
-    /// Drops the visit log for this launch. Favorites are a preference and stay.
+    /// Drops the visit log for this launch.
     func clear() {
         guard !entries.isEmpty else { return }
         entries = []
@@ -124,16 +123,6 @@ final class SessionHistory: ObservableObject {
                 detail: Self.detail(for: entry.url)
             )
         }
-    }
-
-    /// An http(s) address for a favorite. A bare host gets `https`.
-    static func favoriteURL(from raw: String) -> URL? {
-        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, trimmed.count <= 2048 else { return nil }
-        guard !trimmed.contains(where: { $0.isWhitespace }) else { return nil }
-        let withScheme = trimmed.contains("://") ? trimmed : "https://" + trimmed
-        guard let url = URL(string: withScheme) else { return nil }
-        return normalize(url)
     }
 
     /// http(s) only. Strips fragments, credentials, and common click-tracking parameters.

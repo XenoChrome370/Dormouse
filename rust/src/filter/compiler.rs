@@ -31,6 +31,9 @@ pub struct CompileStats {
 #[derive(Debug)]
 pub struct ContentRuleCompiler {
     budget: usize,
+    /// Blocks plus covering exceptions. WebKit has rejected longer lists, and
+    /// the fallback list blocks less than a shorter one that still compiles.
+    total_ceiling: usize,
 }
 
 /// JSON for `WKContentRuleList` plus generic cosmetic CSS, produced in one scan.
@@ -43,13 +46,25 @@ impl Default for ContentRuleCompiler {
     fn default() -> Self {
         Self {
             budget: DEFAULT_RULE_BUDGET,
+            total_ceiling: FAST_TOTAL_CEILING,
         }
     }
 }
 
 impl ContentRuleCompiler {
     pub fn new(budget: usize) -> Self {
-        Self { budget }
+        Self {
+            budget,
+            total_ceiling: FAST_TOTAL_CEILING,
+        }
+    }
+
+    #[cfg(test)]
+    fn with_limits(budget: usize, total_ceiling: usize) -> Self {
+        Self {
+            budget,
+            total_ceiling,
+        }
     }
 
     /// Compile filter list text into a JSON array string for `WKContentRuleListStore`.
@@ -254,30 +269,56 @@ impl ContentRuleCompiler {
             }
         }
 
+        let input_count = blocks.len() + importants.len();
         let budget = self.budget;
-        let truncated = blocks.len() + importants.len() > budget;
-        blocks.sort_by(|a, b| b.score.cmp(&a.score).then(a.index.cmp(&b.index)));
-        let mut kept_blocks = Vec::new();
-        let mut kept_important = Vec::new();
+        let ceiling = self.total_ceiling.max(1);
         // Important blocks override exceptions, so they take budget first.
         importants.sort_by(|a, b| a.index.cmp(&b.index));
-        for rule in importants {
-            if kept_blocks.len() + kept_important.len() >= budget {
-                break;
-            }
-            kept_important.push(rule);
-        }
-        for rule in blocks {
-            if kept_blocks.len() + kept_important.len() >= budget {
-                break;
-            }
-            kept_blocks.push(rule);
-        }
-        kept_blocks.sort_by(|a, b| a.index.cmp(&b.index));
+        let important_take = importants.len().min(budget).min(ceiling);
+        let kept_important: Vec<FastRule> = importants.into_iter().take(important_take).collect();
 
+        let block_room = budget.saturating_sub(kept_important.len());
+        blocks.sort_by(|a, b| b.score.cmp(&a.score).then(a.index.cmp(&b.index)));
+        // Adding a block never removes an exception, so the longest high-score
+        // prefix that fits the ceiling is the one to keep.
+        let mut low = 0usize;
+        let mut high = blocks.len().min(block_room);
+        let mut best = 0usize;
+        while low <= high {
+            let mid = low + (high - low) / 2;
+            let (exact, parents) = index_block_hosts(&blocks[..mid], &kept_important);
+            let exceptions = allows
+                .iter()
+                .filter(|rule| exception_covers(&rule.host, &exact, &parents))
+                .count();
+            if mid + kept_important.len() + exceptions <= ceiling {
+                best = mid;
+                if mid == high {
+                    break;
+                }
+                low = mid + 1;
+            } else if mid == 0 {
+                break;
+            } else {
+                high = mid - 1;
+            }
+        }
+
+        let mut kept_blocks: Vec<FastRule> = blocks.into_iter().take(best).collect();
+        kept_blocks.sort_by(|a, b| a.index.cmp(&b.index));
         let (exact, parents) = index_block_hosts(&kept_blocks, &kept_important);
         allows.retain(|rule| exception_covers(&rule.host, &exact, &parents));
         allows.sort_by(|a, b| a.index.cmp(&b.index));
+        // Importants alone can still overflow a tiny ceiling. Drop the extra
+        // exceptions rather than emit a list WebKit will reject.
+        let mut dropped_exception = false;
+        while kept_important.len() + kept_blocks.len() + allows.len() > ceiling && !allows.is_empty()
+        {
+            allows.pop();
+            dropped_exception = true;
+        }
+        let truncated =
+            kept_blocks.len() + kept_important.len() < input_count || dropped_exception;
 
         let mut json = String::with_capacity((kept_blocks.len() + allows.len() + kept_important.len()) * 160 + 2);
         json.push('[');
@@ -317,7 +358,13 @@ pub fn compile_filters(filter_text: &str) -> Result<CompiledFilters, String> {
 
 /// Network-only host rules shipped with the app. Cosmetic and regex filters are
 /// dropped so WebKit is not asked to test an expensive pattern on every request.
-pub const FAST_BLOCK_BUDGET: usize = 12_000;
+/// High scores fill this first; [`FAST_TOTAL_CEILING`] then trims so the
+/// exceptions that cover the kept hosts still fit in a list WebKit will compile.
+pub const FAST_BLOCK_BUDGET: usize = 45_000;
+
+/// Blocks plus covering exceptions. Above this, `WKContentRuleListStore` has
+/// rejected the whole file and the app falls back to a handful of hosts.
+pub const FAST_TOTAL_CEILING: usize = 50_000;
 
 #[derive(Debug)]
 pub struct FastCompile {
@@ -421,15 +468,22 @@ impl SimpleNet {
         if self.important {
             return 10_000;
         }
-        // Script and XHR rules remove the work that makes pages slow. A bare
-        // `||host^` does that too, because it blocks every type on an ad host.
+        // Script and XHR rules skip the work that keeps a tab hot. A bare
+        // `||host^` does that for every type. Image and media rules are next:
+        // a resident tab otherwise decodes those bytes and holds them.
         // Popup-only rules do not, so they lose when the budget is full.
         let has_script = self.resources.iter().any(|kind| *kind == "script");
         let has_xhr = self.resources.iter().any(|kind| *kind == "raw");
+        let has_media = self.resources.iter().any(|kind| *kind == "media");
+        let has_image = self.resources.iter().any(|kind| *kind == "image");
         let mut score = if has_script || has_xhr {
             300
         } else if self.resources.is_empty() {
             240
+        } else if has_media {
+            200
+        } else if has_image {
+            180
         } else if self.resources == ["document"] {
             70
         } else if self.resources == ["popup"] {
@@ -1173,5 +1227,32 @@ mod tests {
         assert!(compiled.json.contains("doubleclick"));
         assert!(compiled.json.contains("googlesyndication"));
         assert!(!compiled.json.contains("filler0"));
+    }
+
+    #[test]
+    fn fast_compile_prefers_images_over_popups() {
+        let mut text = String::new();
+        for i in 0..4 {
+            text.push_str(&format!("||pop{i}.example.net^$popup\n"));
+        }
+        text.push_str("||banner.example.net^$image\n");
+        let compiled = ContentRuleCompiler::new(1).compile_fast(&text);
+        assert_eq!(compiled.block_rules, 1);
+        assert!(compiled.json.contains("banner"), "{}", compiled.json);
+        assert!(!compiled.json.contains("pop0"), "{}", compiled.json);
+    }
+
+    #[test]
+    fn fast_compile_keeps_total_rules_under_the_ceiling() {
+        let mut text = String::new();
+        for i in 0..6 {
+            text.push_str(&format!("||ads{i}.example.net^\n"));
+            text.push_str(&format!("@@||safe{i}.ads{i}.example.net^\n"));
+        }
+        let compiled = ContentRuleCompiler::with_limits(10, 4).compile_fast(&text);
+        assert!(compiled.block_rules + compiled.exception_rules <= 4);
+        let v: Value = serde_json::from_str(&compiled.json).unwrap();
+        assert!(v.as_array().unwrap().len() <= 4);
+        assert!(compiled.truncated);
     }
 }

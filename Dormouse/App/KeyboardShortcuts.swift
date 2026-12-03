@@ -32,7 +32,6 @@ enum KeyboardShortcuts {
                 ("⌘⇧G", "Find Previous"),
                 ("⌘Y", "History"),
                 ("⌘⇧C", "Copy Current URL"),
-                ("⌘D", "Favorite This Page"),
             ]
         ),
         (
@@ -183,13 +182,6 @@ struct BrowserCommands: Commands {
             }
             .keyboardShortcut("c", modifiers: [.command, .shift])
 
-            Button("Favorite This Page") {
-                if let tabs = FocusedBrowser.tabs {
-                    NotificationCenter.default.post(name: .dormouseFavoritePage, object: tabs)
-                }
-            }
-            .keyboardShortcut("d", modifiers: .command)
-
             Divider()
 
             Button("Zoom In") {
@@ -305,13 +297,6 @@ enum BrowserKeyMonitor {
                 } else {
                     tabs.selectNextTab()
                 }
-                return nil
-            }
-
-            // ⌘D favorites the current page. The menu item does not fire while
-            // the page is first responder.
-            if flags == .command, key == "d", let tabs = tabsInKeyWindow() {
-                NotificationCenter.default.post(name: .dormouseFavoritePage, object: tabs)
                 return nil
             }
 

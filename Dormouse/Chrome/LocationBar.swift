@@ -51,7 +51,6 @@ struct LocationBar: View {
     @ObservedObject var presenter: OmniboxPresenter
     var style: LocationBarStyle = .standalone
     var palette: ChromePalette = .standard
-    @ObservedObject private var preferences = BrowserPreferences.shared
     @FocusState private var focused: Bool
     @State private var draft: String = ""
     @State private var hoveringOmnibox = false
@@ -59,9 +58,6 @@ struct LocationBar: View {
     /// The tab is created before this field exists, so the launch-time focus
     /// notification is missed. Claim it once the new-tab page has settled.
     @State private var pendingNewTabFocus = true
-    @State private var bookmarkEditor: PinnedShortcut?
-    @State private var bookmarkPrompt = "Added to Favorites"
-    @State private var lastBookmarkToggle = Date.distantPast
 
     var body: some View {
         HStack(alignment: .center, spacing: 2) {
@@ -175,9 +171,6 @@ struct LocationBar: View {
                 .help("Copy URL (⌘⇧C)")
             }
 
-            if tabs.activeTab?.url != nil {
-                starButton
-            }
             reloadButton
         }
         .padding(.leading, style == .embedded ? 2 : 10)
@@ -186,15 +179,10 @@ struct LocationBar: View {
         .background(fieldChrome)
         .onHover { hoveringOmnibox = $0 }
         .onChange(of: tabs.activeTabID) { _, _ in
-            bookmarkEditor = nil
             syncFromActiveTab()
             refreshSuggestions()
         }
         .onChange(of: tabs.activeTab?.url) { _, _ in
-            // A load that finishes in the same moment as ⌘D must not dismiss the bubble.
-            if Date().timeIntervalSince(lastBookmarkToggle) > 0.3 {
-                bookmarkEditor = nil
-            }
             if !focused { syncFromActiveTab() }
         }
         .onChange(of: tabs.activeTab?.isPrivate) { _, _ in
@@ -263,54 +251,6 @@ struct LocationBar: View {
             draft = LocationResolver.editingString(for: tabs.activeTab?.url)
             selectAllInFieldEditor()
         }
-        .onReceive(NotificationCenter.default.publisher(for: .dormouseFavoritePage)) { note in
-            if let manager = note.object as? TabManager, manager !== tabs { return }
-            if note.object == nil, FocusedBrowser.tabs !== tabs { return }
-            toggleBookmarkEditor()
-        }
-    }
-
-    private var starButton: some View {
-        ChromeIconButton(
-            systemName: bookmarked ? "star.fill" : "star",
-            help: bookmarked ? "Edit Favorite (⌘D)" : "Add to Favorites (⌘D)",
-            emphasized: bookmarked,
-            foreground: palette.tertiaryLabel,
-            hoverFill: palette.hover
-        ) {
-            toggleBookmarkEditor()
-        }
-        .popover(item: $bookmarkEditor, arrowEdge: .bottom) { pin in
-            FavoriteEditor(pin: pin, prompt: bookmarkPrompt)
-        }
-    }
-
-    private var bookmarked: Bool {
-        guard let url = tabs.activeTab?.url else { return false }
-        return preferences.isPinned(url)
-    }
-
-    private func toggleBookmarkEditor() {
-        let now = Date()
-        if now.timeIntervalSince(lastBookmarkToggle) < 0.12 { return }
-        lastBookmarkToggle = now
-        if bookmarkEditor != nil {
-            bookmarkEditor = nil
-            return
-        }
-        guard let tab = tabs.activeTab, let url = tab.url else { return }
-        guard SessionHistory.normalize(url) != nil else { return }
-        if let existing = preferences.favorite(matching: url) {
-            bookmarkPrompt = "Edit Favorite"
-            bookmarkEditor = existing
-            return
-        }
-        guard let created = preferences.pin(url: url, title: tab.title) else {
-            tabs.status.set("Favorites holds \(BrowserPreferences.favoriteCap) sites.")
-            return
-        }
-        bookmarkPrompt = "Added to Favorites"
-        bookmarkEditor = created
     }
 
     private var reloadButton: some View {
@@ -333,7 +273,7 @@ struct LocationBar: View {
     @ViewBuilder
     private var fieldChrome: some View {
         if style == .standalone {
-            let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
+            let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
             shape
                 .fill(focused ? palette.fieldFocused : palette.field)
                 .overlay(
@@ -342,6 +282,7 @@ struct LocationBar: View {
                         lineWidth: focused ? 1.5 : 1
                     )
                 )
+                .shadow(color: Color.black.opacity(palette.isPrivate ? 0.28 : 0.10), radius: 5, y: 2)
                 .background(OmniboxFrameReporter())
         }
     }
@@ -369,7 +310,7 @@ struct LocationBar: View {
     }
 
     private var placeholder: String {
-        "Search or enter website name"
+        "Search or enter an address"
     }
 
     private enum FieldGlyph {
@@ -612,9 +553,9 @@ struct OmniboxSuggestionPanel: View {
             }
         }
         .padding(4)
-        .background(palette.panel, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .background(palette.panel, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
                 .strokeBorder(palette.separator, lineWidth: 1)
         )
         .shadow(color: Color.black.opacity(palette.isPrivate ? 0.35 : 0.16), radius: 14, y: 6)
@@ -707,5 +648,4 @@ extension Notification.Name {
     static let dormouseFindNext = Notification.Name("dormouse.findNext")
     static let dormouseFindPrevious = Notification.Name("dormouse.findPrevious")
     static let dormouseShowHistory = Notification.Name("dormouse.showHistory")
-    static let dormouseFavoritePage = Notification.Name("dormouse.favoritePage")
 }
