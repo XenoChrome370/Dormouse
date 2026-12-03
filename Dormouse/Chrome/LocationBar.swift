@@ -257,7 +257,7 @@ struct LocationBar: View {
         ChromeIconButton(
             systemName: tabs.activeTab?.isLoading == true ? "xmark" : "arrow.clockwise",
             help: tabs.activeTab?.isLoading == true ? "Stop" : "Reload (⌘R)",
-            disabled: tabs.activeTab?.page == .history,
+            disabled: tabs.activeTab?.page != .web,
             foreground: palette.secondaryLabel,
             disabledForeground: palette.tertiaryLabel,
             hoverFill: palette.hover
@@ -320,7 +320,7 @@ struct LocationBar: View {
     /// Embedded tabs already show a site icon. The lock stays in the standalone
     /// field, where there is no favicon beside the URL.
     private var fieldGlyph: FieldGlyph? {
-        if tabs.activeTab?.page == .history { return nil }
+        if tabs.activeTab?.page != .web { return nil }
         let trimmed = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         if focused && trimmed.isEmpty { return .search }
         let url = tabs.activeTab?.url
@@ -648,4 +648,5 @@ extension Notification.Name {
     static let dormouseFindNext = Notification.Name("dormouse.findNext")
     static let dormouseFindPrevious = Notification.Name("dormouse.findPrevious")
     static let dormouseShowHistory = Notification.Name("dormouse.showHistory")
+    static let dormouseShowDownloads = Notification.Name("dormouse.showDownloads")
 }

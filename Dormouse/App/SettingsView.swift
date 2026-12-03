@@ -213,7 +213,7 @@ private enum SettingsPane: String, CaseIterable, Identifiable, Hashable {
         case .general:
             return "Search and how tabs are arranged."
         case .performance:
-            return "Background tabs, ad blocking, and session history."
+            return "Background tabs, ad blocking, and browsing history."
         case .shortcuts:
             return "Chrome-style bindings. They work while a page is focused."
         case .about:
@@ -678,8 +678,8 @@ private struct PerformanceSettingsPane: View {
             SettingsSection(title: "History") {
                 SettingsControlRow(
                     systemName: "clock",
-                    title: "Session history",
-                    subtitle: "Pages from this launch stay until you quit. Private tabs are not recorded."
+                    title: "Browsing history",
+                    subtitle: "Saved on this Mac until cleared, up to 10,000 pages. Private tabs are not recorded."
                 ) {
                     Button("Clear History…") {
                         confirmClear = true
@@ -688,13 +688,13 @@ private struct PerformanceSettingsPane: View {
                 }
             }
         }
-        .alert("Clear session history?", isPresented: $confirmClear) {
+        .alert("Clear browsing history?", isPresented: $confirmClear) {
             Button("Clear History", role: .destructive) {
                 SessionHistory.shared.clear()
             }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("Removes pages remembered for this session. Private tabs are never recorded.")
+            Text("Removes saved pages from this Mac. Private tabs are never recorded.")
         }
     }
 

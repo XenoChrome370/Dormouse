@@ -8,6 +8,7 @@ import WebKit
 enum TabPage: Hashable {
     case web
     case history
+    case downloads
 }
 
 struct BrowserTab: Identifiable, Hashable {
@@ -201,7 +202,7 @@ final class TabManager: ObservableObject {
         let previouslyVisible = visibleTabIDs()
         let closing = tabs[index]
         // Remember URL so ⌘⇧T can restore — skip empty new-tab shells.
-        if closing.page == .history || closing.url != nil || closing.title != "New Tab" {
+        if closing.page != .web || closing.url != nil || closing.title != "New Tab" {
             closedTabStack.append(
                 ClosedTab(
                     url: closing.url,
@@ -279,7 +280,7 @@ final class TabManager: ObservableObject {
         }
     }
 
-    /// Open the session history page as its own tab. One per window; a second
+    /// Open the history page as its own tab. One per window; a second
     /// request just selects the existing one.
     @discardableResult
     func showHistory() -> BrowserTab {
@@ -310,9 +311,39 @@ final class TabManager: ObservableObject {
         return tab
     }
 
+    /// Open the downloads page as its own tab. One per window.
+    @discardableResult
+    func showDownloads() -> BrowserTab {
+        if let existing = tabs.first(where: { $0.page == .downloads }) {
+            if activeTabID != existing.id {
+                activeWebView()?.window?.makeFirstResponder(nil)
+                selectTab(existing.id)
+            }
+            return existing
+        }
+
+        activeWebView()?.window?.makeFirstResponder(nil)
+        let previouslyVisible = visibleTabIDs()
+        let tab = BrowserTab(title: "Downloads", page: .downloads)
+        status.set("")
+        withAnimation(Self.tabStripAnimation) {
+            tabs.append(tab)
+            if isSplitViewEnabled {
+                if activeTabID == splitRightID {
+                    splitRightID = tab.id
+                } else if splitLeftID != nil {
+                    splitLeftID = tab.id
+                }
+            }
+            activeTabID = tab.id
+        }
+        noteVisibilityChange(from: previouslyVisible)
+        return tab
+    }
+
     /// Navigate the active tab to the configured start page (Chrome Home).
     func goHome() {
-        if activeTab?.page == .history {
+        if activeTab?.page != .web {
             newTab()
             return
         }
@@ -333,6 +364,9 @@ final class TabManager: ObservableObject {
         guard let closed = closedTabStack.popLast() else { return nil }
         if closed.page == .history {
             return showHistory()
+        }
+        if closed.page == .downloads {
+            return showDownloads()
         }
         return newTab(privateBrowsing: closed.isPrivate, url: closed.url, focusOmnibox: false)
     }
@@ -415,10 +449,16 @@ final class TabManager: ObservableObject {
             status.set("")
             activeTabID = id
         }
-        _ = ensureWebView(for: id)
+        if tab(for: id)?.page == .web {
+            _ = ensureWebView(for: id)
+        }
         if isSplitViewEnabled {
-            if let splitLeftID { _ = ensureWebView(for: splitLeftID) }
-            if let splitRightID { _ = ensureWebView(for: splitRightID) }
+            if let splitLeftID, tab(for: splitLeftID)?.page == .web {
+                _ = ensureWebView(for: splitLeftID)
+            }
+            if let splitRightID, tab(for: splitRightID)?.page == .web {
+                _ = ensureWebView(for: splitRightID)
+            }
         }
         noteVisibilityChange(from: previouslyVisible)
     }
@@ -463,15 +503,15 @@ final class TabManager: ObservableObject {
     }
 
     func activeWebView() -> WKWebView? {
-        guard let activeTabID else { return nil }
+        guard let activeTabID, activeTab?.page == .web else { return nil }
         return ensureWebView(for: activeTabID)
     }
 
     // MARK: - Navigation
 
     func navigateActive(to raw: String) {
-        // The history tab stays put. An address typed there opens beside it.
-        if activeTab?.page == .history {
+        // Internal pages stay put. An address typed there opens in a new tab.
+        if activeTab?.page != .web {
             switch LocationResolver.resolve(raw) {
             case .startPage:
                 newTab()
@@ -593,8 +633,12 @@ final class TabManager: ObservableObject {
         splitLeftID = active
         splitRightID = other
         isSplitViewEnabled = true
-        _ = ensureWebView(for: active)
-        _ = ensureWebView(for: other)
+        if tab(for: active)?.page == .web {
+            _ = ensureWebView(for: active)
+        }
+        if tab(for: other)?.page == .web {
+            _ = ensureWebView(for: other)
+        }
         noteVisibilityChange(from: previouslyVisible)
     }
 
@@ -1298,6 +1342,10 @@ final class WebViewNavigator: NSObject, WKNavigationDelegate, WKUIDelegate {
         decidePolicyFor navigationAction: WKNavigationAction,
         decisionHandler: @escaping (WKNavigationActionPolicy) -> Void
     ) {
+        if navigationAction.shouldPerformDownload {
+            decisionHandler(.download)
+            return
+        }
         // Keep unknown custom schemes inside the app — never bounce to Finder/Launch Services.
         if let scheme = navigationAction.request.url?.scheme?.lowercased(),
            scheme == "dormouse"
@@ -1314,6 +1362,48 @@ final class WebViewNavigator: NSObject, WKNavigationDelegate, WKUIDelegate {
             pendingNavigationURL = publicURL
         }
         decisionHandler(.allow)
+    }
+
+    func webView(
+        _ webView: WKWebView,
+        decidePolicyFor navigationResponse: WKNavigationResponse,
+        decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void
+    ) {
+        let disposition = (navigationResponse.response as? HTTPURLResponse)?
+            .value(forHTTPHeaderField: "Content-Disposition")?
+            .split(separator: ";", maxSplits: 1)
+            .first
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        let isAttachment = disposition?.caseInsensitiveCompare("attachment") == .orderedSame
+        decisionHandler(navigationResponse.canShowMIMEType && !isAttachment ? .allow : .download)
+    }
+
+    func webView(
+        _ webView: WKWebView,
+        navigationAction: WKNavigationAction,
+        didBecome download: WKDownload
+    ) {
+        didBecomeDownload(download, sourceURL: navigationAction.request.url)
+    }
+
+    func webView(
+        _ webView: WKWebView,
+        navigationResponse: WKNavigationResponse,
+        didBecome download: WKDownload
+    ) {
+        didBecomeDownload(download, sourceURL: navigationResponse.response.url)
+    }
+
+    private func didBecomeDownload(_ download: WKDownload, sourceURL: URL?) {
+        pendingNavigationURL = nil
+        lastPublishedProgress = 0
+        tabManager?.setLoad(progress: 0, isLoading: false, for: tabID)
+        if var tab = tabManager?.tab(for: tabID) {
+            tab.isLoading = false
+            tabManager?.updateTab(tab)
+        }
+        let isPrivate = tabManager?.tab(for: tabID)?.isPrivate ?? false
+        DownloadManager.shared.begin(download, sourceURL: sourceURL, isPrivate: isPrivate)
     }
 
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {

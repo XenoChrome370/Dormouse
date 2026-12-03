@@ -2,6 +2,7 @@ import SwiftUI
 
 @main
 struct DormouseApp: App {
+    @NSApplicationDelegateAdaptor(DormouseAppDelegate.self) private var appDelegate
     @StateObject private var appState = AppState()
 
     var body: some Scene {
@@ -30,6 +31,13 @@ struct DormouseApp: App {
         // Settings reintroduces File → Close (⌘W) unless stripped per-scene.
         .commands {
             CommandGroup(replacing: .saveItem) {}
+        }
+    }
+
+    @MainActor
+    final class DormouseAppDelegate: NSObject, NSApplicationDelegate {
+        func applicationWillTerminate(_ notification: Notification) {
+            SessionHistory.shared.flush()
         }
     }
 }
