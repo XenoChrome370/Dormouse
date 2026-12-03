@@ -94,6 +94,11 @@ private struct BrowserChrome: View {
             if note.object == nil, FocusedBrowser.tabs !== tabs { return }
             tabs.showHistory()
         }
+        .onReceive(NotificationCenter.default.publisher(for: .dormouseShowDownloads)) { note in
+            if let manager = note.object as? TabManager, manager !== tabs { return }
+            if note.object == nil, FocusedBrowser.tabs !== tabs { return }
+            tabs.showDownloads()
+        }
     }
 
     private var windowTitle: String {

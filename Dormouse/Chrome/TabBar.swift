@@ -488,13 +488,15 @@ private struct ActiveTabSlot: View {
     }
 
     private var showsLeadingMark: Bool {
-        hovering || tab.page == .history || tab.url != nil
+        hovering || tab.page != .web || tab.url != nil
     }
 
     private var tabHelp: String {
         let base: String
         if tab.page == .history {
             base = "History"
+        } else if tab.page == .downloads {
+            base = "Downloads"
         } else if let host = tab.url?.host, !tab.title.isEmpty {
             base = "\(tab.title) — \(host)"
         } else {
@@ -633,6 +635,10 @@ struct ChromeOverflowMenu: NSViewRepresentable {
             add("History") { [weak self] in
                 guard let self else { return }
                 NotificationCenter.default.post(name: .dormouseShowHistory, object: self.tabs)
+            }
+            add("Downloads") { [weak self] in
+                guard let self else { return }
+                NotificationCenter.default.post(name: .dormouseShowDownloads, object: self.tabs)
             }
             add("Zoom In") { [weak self] in self?.tabs.adjustZoom(0.1) }
             add("Zoom Out") { [weak self] in self?.tabs.adjustZoom(-0.1) }
@@ -909,6 +915,11 @@ private struct TabGlyph: View {
                 .font(.system(size: 11))
                 .foregroundStyle(palette.secondaryLabel)
                 .frame(width: 16, height: 16)
+        } else if tab.page == .downloads {
+            Image(systemName: "arrow.down.circle")
+                .font(.system(size: 11))
+                .foregroundStyle(palette.secondaryLabel)
+                .frame(width: 16, height: 16)
         } else if let image = favicons.images[tab.id] {
             Image(nsImage: image)
                 .resizable()
@@ -1037,6 +1048,8 @@ private struct ChromeTab: View {
         let base: String
         if tab.page == .history {
             base = "History"
+        } else if tab.page == .downloads {
+            base = "Downloads"
         } else if let host = tab.url?.host, !tab.title.isEmpty {
             base = "\(tab.title) — \(host)"
         } else {

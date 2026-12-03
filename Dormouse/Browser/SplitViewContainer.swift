@@ -61,6 +61,8 @@ struct SplitViewContainer: View {
     private func page(for id: UUID) -> some View {
         if tabs.tab(for: id)?.page == .history {
             HistoryPanel(tabs: tabs, tabID: id)
+        } else if tabs.tab(for: id)?.page == .downloads {
+            DownloadsPanel(tabs: tabs, tabID: id)
         } else if let webView = tabs.webView(for: id) {
             WebViewHost(webView: webView) {
                 tabs.focusPane(id)

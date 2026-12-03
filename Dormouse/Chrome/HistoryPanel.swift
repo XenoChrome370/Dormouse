@@ -49,9 +49,14 @@ struct HistoryPanel: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("History")
                         .font(.system(size: 22, weight: .semibold))
-                    Text("Kept until you quit. Private tabs are not listed.")
+                    Text("Saved on this Mac, up to 10,000 pages. Private tabs are not listed.")
                         .font(.system(size: 12))
                         .foregroundStyle(.secondary)
+                    if let storageError = history.storageError {
+                        Text(storageError)
+                            .font(.caption)
+                            .foregroundStyle(.red)
+                    }
                 }
                 Spacer()
                 Button("Clear", role: .destructive) {
@@ -100,7 +105,7 @@ struct HistoryPanel: View {
             Text(query.isEmpty ? "No history yet" : "No matches")
                 .font(.headline)
             Text(query.isEmpty
-                 ? "Pages you open this launch show up here."
+                 ? "Pages you visit show up here."
                  : "Try a different title or site.")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
@@ -140,7 +145,7 @@ struct HistoryPanel: View {
                         .frame(width: 16, height: 16)
                 }
                 .buttonStyle(.borderless)
-                .help("Remove from this session")
+                .help("Remove from history")
             } else {
                 Text(entry.lastVisited.formatted(date: .omitted, time: .shortened))
                     .font(.system(size: 11))

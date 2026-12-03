@@ -1,14 +1,15 @@
 # Dormouse
 
-A fast, efficient WebKit browser for **macOS**. SwiftUI chrome, `WKWebView` for pages, and background tabs that stay loaded so switching back does not reload.
+A lightweight WebKit browser for **macOS**. SwiftUI chrome, `WKWebView` for pages, and background tabs that stay loaded so switching back does not reload.
 
 The page renderer is WebKit, the same engine as Safari. Dormouse stays light by keeping each tab's document resident without a spare content process, blocking ads and trackers in the network stack, and suspending idle hidden tabs so their graphics memory can be released. The user agent stays the system WebKit string.
 
 ## Features
 
 - **Tabs** — top bar or a vertical sidebar, split view with two live panes, private tabs, and reopen closed tabs. Background tabs keep their `WKWebView`, scroll position, and back-forward list.
-- **Omnibox** — resolves a typed address to a URL, otherwise searches with Google, Bing, DuckDuckGo, or Startpage. Suggestions come from this launch's session history.
-- **History** — a searchable tab list for the current launch, capped at 400 pages. It is memory-only, private tabs are never recorded, and quitting clears it.
+- **Omnibox** — resolves a typed address to a URL, otherwise searches with Google, Bing, DuckDuckGo, or Startpage. Suggestions use local browsing history.
+- **History** — searchable, persistent local history, capped at 10,000 pages. Private tabs are never recorded.
+- **Downloads** — native WebKit downloads with progress, cancel, open/reveal, and a searchable downloads list. Files are stored in the user's Downloads folder.
 - **Find and zoom** — in-page find with ⌘F/⌘G, plus per-tab zoom.
 - **Settings** — search engine and tab layout on General; background-tab unloading, video autoplay, ad blocking status, and history clearing on Performance; a searchable shortcut reference on Shortcuts.
 
@@ -17,8 +18,8 @@ The page renderer is WebKit, the same engine as Safari. Dormouse stays light by 
 ```
 Dormouse/                 SwiftUI app
 ├── App/                  Entry, app state, menu commands, settings, preferences
-├── Browser/              Tab manager, WKWebView hosts, split view, start page, session history
-├── Chrome/               Tab bar, location bar, find bar, history panel, favicons
+├── Browser/              Tab manager, WKWebView hosts, split view, start page, history and downloads
+├── Chrome/               Tab bar, location bar, find bar, history/download panels, favicons
 ├── Engine/               WKWebView configuration + content-rule install
 └── Resources/            Bundled blocklist and start page (`StartPage/index.html`)
 
@@ -39,7 +40,11 @@ If macOS warns that memory is low, Dormouse clears WebKit's in-memory resource c
 
 ### History
 
-History is a per-launch, in-memory log. It never touches disk and private tabs are excluded. "Clear History…" in Settings → Performance empties it.
+History is saved locally in the app's Application Support directory and is capped at 10,000 pages. Private tabs are excluded. Use "Clear History…" in Settings → Performance to erase it.
+
+### Downloads
+
+WebKit handles downloads and writes files to the user's Downloads folder. The Downloads page (⌘J) tracks progress and completed files across launches; clearing its list does not delete downloaded files.
 
 ### Ad blocking
 
@@ -109,6 +114,7 @@ The same catalog appears in Settings → Shortcuts, where it can be filtered.
 | ⌘F | Find in Page |
 | ⌘G / ⌘⇧G | Find Next / Previous |
 | ⌘Y | History |
+| ⌘J | Downloads |
 | ⌘⇧C | Copy Current URL |
 
 ### View
@@ -123,4 +129,4 @@ The same catalog appears in Settings → Shortcuts, where it can be filtered.
 
 ## Performance
 
-Background tabs stay loaded. Idle ones release their graphics memory, and ad and tracker requests are dropped by a native content-rule list before the page can run them. There is no prewarmed spare process and the address field does not open a connection while you type. The user agent is the system WebKit string, so sites stay on the current Safari code path. Private tabs use an in-memory cookie store and are left out of the session log. Session history is capped and memory-only, so the browser's footprint does not grow across a long session.
+Dormouse and Safari use the same system WebKit engine, but that alone does not make their page-load times equal: process startup, caches, page content, and network conditions all matter. Native content rules can reduce requests for blocked ads and trackers, and the omnibox does not open speculative connections while you type. These are design choices, not a measured guarantee that Dormouse is faster than Safari. For a basic comparison, use `https://example.com`, `https://www.iana.org/domains/reserved`, and `https://info.cern.ch` on the same Mac with consistent cache state, and compare repeated-run medians. Private tabs use an in-memory cookie store and are excluded from persistent history.

@@ -31,6 +31,7 @@ enum KeyboardShortcuts {
                 ("⌘G", "Find Next"),
                 ("⌘⇧G", "Find Previous"),
                 ("⌘Y", "History"),
+                ("⌘J", "Downloads"),
                 ("⌘⇧C", "Copy Current URL"),
             ]
         ),
@@ -210,6 +211,17 @@ struct BrowserCommands: Commands {
                 FocusedBrowser.tabs?.useVerticalTabs.toggle()
             }
             .keyboardShortcut("b", modifiers: [.command, .shift])
+        }
+
+        CommandMenu("Downloads") {
+            Button("Show All Downloads") {
+                if let tabs = FocusedBrowser.tabs {
+                    NotificationCenter.default.post(name: .dormouseShowDownloads, object: tabs)
+                } else {
+                    NotificationCenter.default.post(name: .dormouseShowDownloads, object: nil)
+                }
+            }
+            .keyboardShortcut("j", modifiers: .command)
         }
 
         CommandMenu("History") {

@@ -1,6 +1,7 @@
 import Foundation
+import os
 
-struct HistoryEntry: Identifiable, Equatable {
+struct HistoryEntry: Identifiable, Codable, Equatable {
     var url: URL
     var title: String
     var host: String
@@ -19,18 +20,46 @@ struct HistoryMatch: Identifiable, Equatable {
     var id: String { url.absoluteString }
 }
 
-/// Visit log for this launch only.
-///
-/// Caps are deliberate: 400 unique pages, no disk, no bodies, no favicons.
-/// Private tabs never enter the list. Quit drops the process and the log with it.
+/// Local visit log. Private tabs never enter the list.
 @MainActor
 final class SessionHistory: ObservableObject {
     static let shared = SessionHistory()
 
-    nonisolated static let pageCap = 400
+    nonisolated static let pageCap = 10_000
     nonisolated static let suggestionCap = 6
 
     @Published private(set) var entries: [HistoryEntry] = []
+    @Published private(set) var storageError: String?
+
+    private static let logger = Logger(subsystem: "app.dormouse.browser", category: "history")
+    private let persistenceQueue = DispatchQueue(label: "app.dormouse.history.persistence", qos: .utility)
+    private let persistenceURL: URL
+    private var didFinishLoading = false
+    private var wasClearedBeforeLoading = false
+
+    private init() {
+        persistenceURL = Self.applicationSupportDirectory
+            .appendingPathComponent("Browser", isDirectory: true)
+            .appendingPathComponent("history.json")
+        let destination = persistenceURL
+        let logger = Self.logger
+        persistenceQueue.async { [weak self] in
+            var storedEntries: [HistoryEntry] = []
+            var loadError: Error?
+            do {
+                let data = try Data(contentsOf: destination)
+                storedEntries = Array(try JSONDecoder().decode([HistoryEntry].self, from: data).prefix(Self.pageCap))
+            } catch {
+                if (error as NSError).code != NSFileReadNoSuchFileError {
+                    loadError = error
+                    logger.error("Could not load history: \(error.localizedDescription, privacy: .public)")
+                }
+            }
+            DispatchQueue.main.async {
+                self?.finishLoading(storedEntries, error: loadError)
+            }
+        }
+    }
 
     func record(url: URL, title: String, isPrivate: Bool) {
         guard !isPrivate else { return }
@@ -63,6 +92,7 @@ final class SessionHistory: ObservableObject {
             }
         }
         entries = next
+        persist()
     }
 
     func remove(url: URL) {
@@ -70,12 +100,19 @@ final class SessionHistory: ObservableObject {
         let next = entries.filter { $0.url.absoluteString != normalized.absoluteString }
         guard next.count != entries.count else { return }
         entries = next
+        persist()
     }
 
-    /// Drops the visit log for this launch.
     func clear() {
-        guard !entries.isEmpty else { return }
+        if !didFinishLoading {
+            wasClearedBeforeLoading = true
+        }
         entries = []
+        persist()
+    }
+
+    func flush() {
+        persistenceQueue.sync {}
     }
 
     func title(for url: URL) -> String? {
@@ -170,5 +207,61 @@ final class SessionHistory: ObservableObject {
         }
         if path.isEmpty { return host }
         return host + path
+    }
+
+    private func persist() {
+        let snapshot = entries
+        let destination = persistenceURL
+        let logger = Self.logger
+        persistenceQueue.async { [weak self] in
+            do {
+                try FileManager.default.createDirectory(
+                    at: destination.deletingLastPathComponent(),
+                    withIntermediateDirectories: true
+                )
+                let data = try JSONEncoder().encode(snapshot)
+                try data.write(to: destination, options: .atomic)
+                DispatchQueue.main.async {
+                    self?.storageError = nil
+                }
+            } catch {
+                logger.error("Could not save history: \(error.localizedDescription, privacy: .public)")
+                DispatchQueue.main.async {
+                    self?.storageError = "History could not be saved."
+                }
+            }
+        }
+    }
+
+    private func finishLoading(_ storedEntries: [HistoryEntry], error: Error?) {
+        didFinishLoading = true
+        storageError = error == nil ? nil : "History could not be loaded."
+        if !wasClearedBeforeLoading {
+            merge(storedEntries)
+        }
+        if wasClearedBeforeLoading || !entries.isEmpty {
+            persist()
+        }
+    }
+
+    private func merge(_ storedEntries: [HistoryEntry]) {
+        var merged = Array(storedEntries.prefix(Self.pageCap))
+        for local in entries.reversed() {
+            if let index = merged.firstIndex(where: { $0.id == local.id }) {
+                var previous = merged.remove(at: index)
+                previous.visitCount += local.visitCount
+                previous.title = local.title
+                previous.lastVisited = local.lastVisited
+                merged.insert(previous, at: 0)
+            } else {
+                merged.insert(local, at: 0)
+            }
+        }
+        entries = Array(merged.prefix(Self.pageCap))
+    }
+
+    private static var applicationSupportDirectory: URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Dormouse", isDirectory: true)
     }
 }
