@@ -9,6 +9,7 @@ enum TabPage: Hashable {
     case web
     case history
     case downloads
+    case bookmarks
 }
 
 struct BrowserTab: Identifiable, Hashable {
@@ -341,6 +342,45 @@ final class TabManager: ObservableObject {
         return tab
     }
 
+    /// Open the bookmarks page as its own tab. One per window.
+    @discardableResult
+    func showBookmarks() -> BrowserTab {
+        if let existing = tabs.first(where: { $0.page == .bookmarks }) {
+            if activeTabID != existing.id {
+                activeWebView()?.window?.makeFirstResponder(nil)
+                selectTab(existing.id)
+            }
+            return existing
+        }
+
+        activeWebView()?.window?.makeFirstResponder(nil)
+        let previouslyVisible = visibleTabIDs()
+        let tab = BrowserTab(title: "Bookmarks", page: .bookmarks)
+        status.set("")
+        withAnimation(Self.tabStripAnimation) {
+            tabs.append(tab)
+            if isSplitViewEnabled {
+                if activeTabID == splitRightID {
+                    splitRightID = tab.id
+                } else if splitLeftID != nil {
+                    splitLeftID = tab.id
+                }
+            }
+            activeTabID = tab.id
+        }
+        noteVisibilityChange(from: previouslyVisible)
+        return tab
+    }
+
+    func toggleActiveBookmark() {
+        guard let tab = activeTab,
+              tab.page == .web,
+              let url = tab.url
+        else { return }
+        let title = tab.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        BookmarkManager.shared.toggle(url: url, title: title)
+    }
+
     /// Navigate the active tab to the configured start page (Chrome Home).
     func goHome() {
         if activeTab?.page != .web {
@@ -367,6 +407,9 @@ final class TabManager: ObservableObject {
         }
         if closed.page == .downloads {
             return showDownloads()
+        }
+        if closed.page == .bookmarks {
+            return showBookmarks()
         }
         return newTab(privateBrowsing: closed.isPrivate, url: closed.url, focusOmnibox: false)
     }

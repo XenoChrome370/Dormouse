@@ -49,6 +49,7 @@ struct OmniboxFieldFrameKey: PreferenceKey {
 struct LocationBar: View {
     @ObservedObject var tabs: TabManager
     @ObservedObject var presenter: OmniboxPresenter
+    @ObservedObject private var bookmarks = BookmarkManager.shared
     var style: LocationBarStyle = .standalone
     var palette: ChromePalette = .standard
     @FocusState private var focused: Bool
@@ -171,6 +172,10 @@ struct LocationBar: View {
                 .help("Copy URL (⌘⇧C)")
             }
 
+            if tabs.activeTab?.page == .web, let url = tabs.activeTab?.url {
+                bookmarkButton(for: url)
+            }
+
             reloadButton
         }
         .padding(.leading, style == .embedded ? 2 : 10)
@@ -251,6 +256,19 @@ struct LocationBar: View {
             draft = LocationResolver.editingString(for: tabs.activeTab?.url)
             selectAllInFieldEditor()
         }
+    }
+
+    private func bookmarkButton(for url: URL) -> some View {
+        let isBookmarked = bookmarks.contains(url)
+        return Button {
+            tabs.toggleActiveBookmark()
+        } label: {
+            Image(systemName: isBookmarked ? "star.fill" : "star")
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(isBookmarked ? Color.accentColor : palette.tertiaryLabel)
+        }
+        .buttonStyle(.plain)
+        .help(isBookmarked ? "Remove Bookmark (⌘D)" : "Add Bookmark (⌘D)")
     }
 
     private var reloadButton: some View {
@@ -649,4 +667,5 @@ extension Notification.Name {
     static let dormouseFindPrevious = Notification.Name("dormouse.findPrevious")
     static let dormouseShowHistory = Notification.Name("dormouse.showHistory")
     static let dormouseShowDownloads = Notification.Name("dormouse.showDownloads")
+    static let dormouseShowBookmarks = Notification.Name("dormouse.showBookmarks")
 }

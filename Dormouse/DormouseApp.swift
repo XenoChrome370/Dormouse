@@ -38,6 +38,7 @@ struct DormouseApp: App {
     final class DormouseAppDelegate: NSObject, NSApplicationDelegate {
         func applicationWillTerminate(_ notification: Notification) {
             SessionHistory.shared.flush()
+            BookmarkManager.shared.flush()
         }
     }
 }
