@@ -1,8 +1,8 @@
 # Dormouse
 
-A speed-focused WebKit browser for **macOS**. SwiftUI chrome, `WKWebView` for pages, and active background tabs so switching back is immediate.
+A speed-focused WebKit browser for **macOS**. SwiftUI chrome, `WKWebView` for pages, and dormant background tabs that stay loaded so switching back is the same page.
 
-The page renderer is Apple's system WebKit, the same engine used by Safari. Dormouse is built around latency: hosts are resolved before you commit a navigation, new tabs are staged in memory, background pages stay runnable, incremental rendering is enabled, and native content rules block ads and trackers before they load. This app configures WebKit through its public API; it does not replace or modify Apple's framework.
+The page renderer is Apple's system WebKit, the same engine used by Safari. Dormouse is built around latency: hosts are resolved before you commit a navigation, new tabs are staged in memory, idle background pages stay loaded and are throttled, incremental rendering is enabled, and native content rules block ads and trackers before they load. This app configures WebKit through its public API; it does not replace or modify Apple's framework.
 
 ## Features
 
@@ -33,7 +33,7 @@ scripts/                  Blocklist refresh script
 
 ### Background tabs
 
-Every tab keeps its `WKWebView`. Switching back is the same active page, including scroll position and the back-forward list; hidden pages are removed from the window but remain runnable. This favors responsiveness over memory and CPU use. WebKit manages page and resource caches without app-triggered eviction. Optional unloading in Settings → Performance releases background pages when resource use matters more than instant switching.
+Every tab keeps its `WKWebView`. Switching back is the same page, including scroll position and the back-forward list. Hidden pages are removed from the window and stay loaded; WebKit throttles a page once it is idle. Playing media and a page that is still loading keep running. WebKit manages page and resource caches without app-triggered eviction. Optional unloading in Settings → Performance releases background pages when resource use matters more than keeping every page resident.
 
 Unloading background tabs is off by default. Turn it on in Settings → Performance to release background pages; recently unloaded pages restore their scroll position and back-forward list when reopened.
 
@@ -133,7 +133,7 @@ Dormouse is tuned for speed rather than parity with Safari. The renderer is Appl
 
 - **Pre-resolved hosts.** Typing a host or hovering a link warms the macOS resolver cache before you press return, so the navigation starts its TCP/TLS handshake without waiting on DNS. Only names are resolved; no page is fetched early. Turn it off in Settings → Performance.
 - **Instant new tabs.** The start page is rendered once and staged on disk; an unchanged tab does no file read, no render, and no rewrite before it loads.
-- **Resident background pages.** Hidden tabs keep their `WKWebView` and stay runnable under WebKit's inactive scheduling policy, so switching back does not resume a suspended page. This trades memory and CPU for immediate response; optional unloading releases background pages when resources matter more.
+- **Dormant background pages.** Hidden tabs keep their `WKWebView`. Idle pages are CPU-throttled while they are out of the window, and switching back shows that same page. Playing media and in-flight loads keep running. Optional unloading releases background pages when memory matters more.
 - **Incremental rendering and native blocking.** Frames paint as they arrive, and ad/tracker requests are dropped in WebKit's network stack before they cost a download.
 
 Actual page-load speed still depends on the Mac, network, WebKit version, and page. Compare repeated-run medians on the same Mac and cache state rather than treating configuration as a measured guarantee. Private tabs use an in-memory cookie store and are excluded from persistent history.

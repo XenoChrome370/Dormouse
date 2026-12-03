@@ -3,8 +3,8 @@ import WebKit
 
 /// WebKit configuration for every browsing context.
 ///
-/// A page that leaves the window stays loaded and runnable, so switching back
-/// does not wait for a suspended page to resume. WebKit owns its resource cache.
+/// A page that leaves the window stays loaded. WebKit throttles it once it is
+/// idle, and switching back shows that same page. WebKit owns its resource cache.
 @MainActor
 enum PageConfiguration {
     /// Created on the first private tab. Normal browsing never allocates it.
@@ -39,8 +39,9 @@ enum PageConfiguration {
         config.suppressesIncrementalRendering = false
         config.preferences.isElementFullscreenEnabled = true
         config.preferences.javaScriptCanOpenWindowsAutomatically = true
-        // Keep hidden pages running so they are immediately responsive when selected.
-        config.preferences.inactiveSchedulingPolicy = .none
+        // Idle detached pages stay loaded and are CPU-throttled. Playing media
+        // and in-flight loads keep running. The page is not discarded.
+        config.preferences.inactiveSchedulingPolicy = .throttle
         config.mediaTypesRequiringUserActionForPlayback = mediaTypesRequiringUserAction
         config.defaultWebpagePreferences.allowsContentJavaScript = true
     }

@@ -640,7 +640,7 @@ private struct PerformanceSettingsPane: View {
 
             SettingsSection(
                 title: "Background tabs",
-                footer: "Background pages stay active, so switching back is immediate and does not reload or resume a suspended page. This uses more resources. Optional unloading releases pages you are no longer using; split-view pages stay loaded."
+                footer: "Background pages stay loaded. An idle page is throttled while it is out of the window, and switching back shows that same page. Playing media and pages that are still loading keep running. Optional unloading releases pages you are no longer using; split-view pages stay loaded."
             ) {
                 SettingsControlRow(
                     systemName: "memorychip",
@@ -660,7 +660,7 @@ private struct PerformanceSettingsPane: View {
                 SettingsControlRow(
                     systemName: "play.rectangle",
                     title: "Autoplay videos",
-                    subtitle: "Off by default. Video starts when you press play. Background pages otherwise stay active when you switch tabs."
+                    subtitle: "Off by default. Video starts when you press play. A background tab that is playing keeps running."
                 ) {
                     Toggle("Autoplay videos", isOn: $prefs.allowVideoAutoplay)
                         .toggleStyle(.switch)
