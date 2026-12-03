@@ -1,8 +1,8 @@
 # Dormouse
 
-A lightweight WebKit browser for **macOS**. SwiftUI chrome, `WKWebView` for pages, and background tabs that stay loaded so switching back does not reload.
+A speed-focused WebKit browser for **macOS**. SwiftUI chrome, `WKWebView` for pages, and active background tabs so switching back is immediate.
 
-The page renderer is WebKit, the same engine as Safari. Dormouse stays light by keeping each tab's document resident without a spare content process, blocking ads and trackers in the network stack, and suspending idle hidden tabs so their graphics memory can be released. The user agent stays the system WebKit string.
+The page renderer is Apple's system WebKit, the same engine used by Safari. Dormouse prioritizes responsive navigation: background pages remain runnable, WebKit manages its own caches, incremental rendering is enabled, and native content rules block ads and trackers before they load. This app configures WebKit through its public API; it does not replace or modify Apple's framework.
 
 ## Features
 
@@ -33,11 +33,9 @@ scripts/                  Blocklist refresh script
 
 ### Background tabs
 
-Every tab keeps its `WKWebView`. Switching back is the same page, including scroll position and the back-forward list. Hidden pages are not in the window. Once a hidden page is idle, WebKit suspends it and releases its graphics surfaces; coming back thaws that process instead of loading the page again. Video does not start until you press play, so an autoplaying clip does not pin those surfaces. Audio still plays. Tabs playing media you started, and pages that are still loading, keep running. Only the visible tab — and both split-view panes — hold a compositor surface.
+Every tab keeps its `WKWebView`. Switching back is the same active page, including scroll position and the back-forward list; hidden pages are removed from the window but remain runnable. This favors responsiveness over memory and CPU use. WebKit manages page and resource caches without app-triggered eviction. Optional unloading in Settings → Performance releases background pages when resource use matters more than instant switching.
 
-Unloading idle background tabs is off by default. Turn it on in Settings → Performance: the tab you just left stays loaded for a few seconds, then the rest drop their pages. The two most recent unloaded pages still restore scroll position and the back-forward list.
-
-If macOS warns that memory is low, Dormouse clears WebKit's in-memory resource cache and returns free memory to the system. Open pages stay loaded.
+Unloading background tabs is off by default. Turn it on in Settings → Performance to release background pages; recently unloaded pages restore their scroll position and back-forward list when reopened.
 
 ### History
 
@@ -131,4 +129,4 @@ The same catalog appears in Settings → Shortcuts, where it can be filtered.
 
 ## Performance
 
-Dormouse and Safari use the same system WebKit engine, but that alone does not make their page-load times equal: process startup, caches, page content, and network conditions all matter. Native content rules can reduce requests for blocked ads and trackers, and the omnibox does not open speculative connections while you type. These are design choices, not a measured guarantee that Dormouse is faster than Safari. For a basic comparison, use `https://example.com`, `https://www.iana.org/domains/reserved`, and `https://info.cern.ch` on the same Mac with consistent cache state, and compare repeated-run medians. Private tabs use an in-memory cookie store and are excluded from persistent history.
+Dormouse uses Apple's system WebKit and cannot change the framework itself. It avoids app-imposed suspension and cache eviction on the default browsing path, enables incremental rendering, and uses native content rules to reduce blocked network requests. Actual page-load speed still depends on the Mac, WebKit version, page, and network; compare repeated-run medians on the same Mac and cache state rather than treating configuration as a measured guarantee. Private tabs use an in-memory cookie store and are excluded from persistent history.
