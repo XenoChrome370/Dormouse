@@ -624,6 +624,21 @@ private struct PerformanceSettingsPane: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 22) {
             SettingsSection(
+                title: "Speed",
+                footer: "Dormouse resolves the host you are typing or hovering before you commit, so the page's connection starts without waiting on a name lookup. Only DNS is warmed: no page, image, or connection is opened early."
+            ) {
+                SettingsControlRow(
+                    systemName: "bolt.horizontal",
+                    title: "Pre-resolve hosts",
+                    subtitle: "On by default. Off means no lookup happens until you press return."
+                ) {
+                    Toggle("Pre-resolve hosts", isOn: $prefs.preheatNetwork)
+                        .toggleStyle(.switch)
+                        .labelsHidden()
+                }
+            }
+
+            SettingsSection(
                 title: "Background tabs",
                 footer: "Background pages stay active, so switching back is immediate and does not reload or resume a suspended page. This uses more resources. Optional unloading releases pages you are no longer using; split-view pages stay loaded."
             ) {

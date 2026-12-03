@@ -2,7 +2,7 @@
 
 A speed-focused WebKit browser for **macOS**. SwiftUI chrome, `WKWebView` for pages, and active background tabs so switching back is immediate.
 
-The page renderer is Apple's system WebKit, the same engine used by Safari. Dormouse prioritizes responsive navigation: background pages remain runnable, WebKit manages its own caches, incremental rendering is enabled, and native content rules block ads and trackers before they load. This app configures WebKit through its public API; it does not replace or modify Apple's framework.
+The page renderer is Apple's system WebKit, the same engine used by Safari. Dormouse is built around latency: hosts are resolved before you commit a navigation, new tabs are staged in memory, background pages stay runnable, incremental rendering is enabled, and native content rules block ads and trackers before they load. This app configures WebKit through its public API; it does not replace or modify Apple's framework.
 
 ## Features
 
@@ -12,7 +12,7 @@ The page renderer is Apple's system WebKit, the same engine used by Safari. Dorm
 - **Bookmarks** — add or remove the active page with the Safari-style star or ⌘D, with a searchable persistent favorites grid. Cards render lazily with text/vector icons only; they do not create WebViews or page thumbnails.
 - **Downloads** — native WebKit downloads with progress, cancel, open/reveal, and a searchable downloads list. Files are stored in the user's Downloads folder.
 - **Find and zoom** — in-page find with ⌘F/⌘G, plus per-tab zoom.
-- **Settings** — search engine and tab layout on General; background-tab unloading, video autoplay, ad blocking status, and history clearing on Performance; a searchable shortcut reference on Shortcuts.
+- **Settings** — search engine and tab layout on General; host pre-resolution, background-tab unloading, video autoplay, ad blocking status, and history clearing on Performance; a searchable shortcut reference on Shortcuts.
 
 ## Architecture
 
@@ -129,4 +129,11 @@ The same catalog appears in Settings → Shortcuts, where it can be filtered.
 
 ## Performance
 
-Dormouse uses Apple's system WebKit and cannot change the framework itself. It avoids app-imposed suspension and cache eviction on the default browsing path, enables incremental rendering, and uses native content rules to reduce blocked network requests. Actual page-load speed still depends on the Mac, WebKit version, page, and network; compare repeated-run medians on the same Mac and cache state rather than treating configuration as a measured guarantee. Private tabs use an in-memory cookie store and are excluded from persistent history.
+Dormouse is tuned for speed rather than parity with Safari. The renderer is Apple's system WebKit and cannot be changed, so the app removes latency around it:
+
+- **Pre-resolved hosts.** Typing a host or hovering a link warms the macOS resolver cache before you press return, so the navigation starts its TCP/TLS handshake without waiting on DNS. Only names are resolved; no page is fetched early. Turn it off in Settings → Performance.
+- **Instant new tabs.** The start page is rendered once and staged on disk; an unchanged tab does no file read, no render, and no rewrite before it loads.
+- **Resident background pages.** Hidden tabs keep their `WKWebView` and stay runnable under WebKit's inactive scheduling policy, so switching back does not resume a suspended page. This trades memory and CPU for immediate response; optional unloading releases background pages when resources matter more.
+- **Incremental rendering and native blocking.** Frames paint as they arrive, and ad/tracker requests are dropped in WebKit's network stack before they cost a download.
+
+Actual page-load speed still depends on the Mac, network, WebKit version, and page. Compare repeated-run medians on the same Mac and cache state rather than treating configuration as a measured guarantee. Private tabs use an in-memory cookie store and are excluded from persistent history.

@@ -19,17 +19,26 @@ enum StartPage {
     }
 
     /// Write `normal.html` or `private.html` when the engine or the source file changes.
+    /// A new tab is the most common action, so the unchanged path does no reads:
+    /// it checks the stamp and returns before rendering.
     @MainActor
     @discardableResult
     static func prepare(searchEngineName: String, isPrivate: Bool) -> URL {
         let filename = isPrivate ? "private.html" : "normal.html"
         let file = workingDirectory.appendingPathComponent(filename)
-        guard let html = render(engine: searchEngineName, isPrivate: isPrivate) else {
-            return bundledPage ?? file
-        }
         let stamp = pageStamp(engine: searchEngineName, isPrivate: isPrivate)
         if stamps[filename] == stamp, FileManager.default.fileExists(atPath: file.path) {
             return file
+        }
+        let html: String
+        if stamps[filename] == stamp, let cached = rendered[filename] {
+            // The staged file vanished but the rendered page has not changed.
+            html = cached
+        } else if let fresh = render(engine: searchEngineName, isPrivate: isPrivate) {
+            html = fresh
+            rendered[filename] = fresh
+        } else {
+            return bundledPage ?? file
         }
         do {
             try html.write(to: file, atomically: true, encoding: .utf8)
@@ -58,6 +67,9 @@ enum StartPage {
     }()
 
     private static var stamps: [String: String] = [:]
+    /// Last rendered page per filename, so an invalidated stamp does not force a
+    /// second read of the bundled source before it is written out again.
+    private static var rendered: [String: String] = [:]
 
     /// Placeholder in `index.html`. Replaced when the page is written for a tab.
     private static let defaultConfig = #"{"engine":"the web","private":false}"#

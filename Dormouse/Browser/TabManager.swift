@@ -1853,6 +1853,8 @@ extension WebViewNavigator: WKScriptMessageHandler {
             Task { @MainActor in
                 guard isMainFrame else { return }
                 self.tabManager?.status.set(text)
+                // Hovering a link is a strong signal it will be clicked next.
+                NavigationPreheat.shared.expect(text)
             }
             return
         }

@@ -378,6 +378,11 @@ struct LocationBar: View {
 
     private func refreshSuggestions(resetHighlight: Bool = false) {
         let trimmed = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        // Warm the resolver while the user is still typing. Repeats are ignored,
+        // so this costs one lookup per host, not one per keystroke.
+        if focused, case .url(let destination) = LocationResolver.resolve(trimmed) {
+            NavigationPreheat.shared.expect(destination)
+        }
         let shouldSearch = focused
             && !trimmed.isEmpty
             && !trimmed.hasPrefix("!")

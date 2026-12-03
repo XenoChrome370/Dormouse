@@ -51,6 +51,7 @@ final class BrowserPreferences: ObservableObject {
         static let keepBackgroundTabs = "dormouse.keepBackgroundTabs"
         static let blockAds = "dormouse.blockAds"
         static let allowVideoAutoplay = "dormouse.allowVideoAutoplay"
+        static let preheatNetwork = "dormouse.preheatNetwork"
     }
 
     @Published var searchEngine: SearchEngine {
@@ -75,6 +76,15 @@ final class BrowserPreferences: ObservableObject {
         didSet {
             guard allowVideoAutoplay != oldValue else { return }
             UserDefaults.standard.set(allowVideoAutoplay, forKey: Keys.allowVideoAutoplay)
+        }
+    }
+
+    /// Resolve the host being typed or hovered before the user commits, so the
+    /// navigation skips the DNS wait. Names only; no page is fetched. Default on.
+    @Published var preheatNetwork: Bool {
+        didSet {
+            guard preheatNetwork != oldValue else { return }
+            UserDefaults.standard.set(preheatNetwork, forKey: Keys.preheatNetwork)
         }
     }
 
@@ -118,6 +128,12 @@ final class BrowserPreferences: ObservableObject {
             allowVideoAutoplay = false
         } else {
             allowVideoAutoplay = defaults.bool(forKey: Keys.allowVideoAutoplay)
+        }
+        if defaults.object(forKey: Keys.preheatNetwork) == nil {
+            preheatNetwork = true
+            defaults.set(true, forKey: Keys.preheatNetwork)
+        } else {
+            preheatNetwork = defaults.bool(forKey: Keys.preheatNetwork)
         }
         PageConfiguration.prepareProcess()
     }
