@@ -625,7 +625,7 @@ private struct PerformanceSettingsPane: View {
         VStack(alignment: .leading, spacing: 22) {
             SettingsSection(
                 title: "Background tabs",
-                footer: "Tabs stay loaded, so switching back does not reload the page. Idle background tabs release their graphics memory. Audio, video, and pages that are still loading keep running. Split view keeps both pages. Unloading is optional and leaves those alone too. If macOS runs low on memory, the in-memory resource cache is cleared and open pages stay loaded."
+                footer: "Background pages stay active, so switching back is immediate and does not reload or resume a suspended page. This uses more resources. Optional unloading releases pages you are no longer using; split-view pages stay loaded."
             ) {
                 SettingsControlRow(
                     systemName: "memorychip",
@@ -645,7 +645,7 @@ private struct PerformanceSettingsPane: View {
                 SettingsControlRow(
                     systemName: "play.rectangle",
                     title: "Autoplay videos",
-                    subtitle: "Off by default. Video starts when you press play, and keeps playing if you switch tabs. An idle background tab can then release its graphics memory. The page stays loaded."
+                    subtitle: "Off by default. Video starts when you press play. Background pages otherwise stay active when you switch tabs."
                 ) {
                     Toggle("Autoplay videos", isOn: $prefs.allowVideoAutoplay)
                         .toggleStyle(.switch)

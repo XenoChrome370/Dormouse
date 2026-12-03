@@ -70,8 +70,7 @@ final class BrowserPreferences: ObservableObject {
         }
     }
 
-    /// When off, video waits for a gesture so an idle background tab can drop
-    /// its graphics memory. The document stays loaded. Default off.
+    /// When off, video waits for a gesture. Default off.
     @Published var allowVideoAutoplay: Bool {
         didSet {
             guard allowVideoAutoplay != oldValue else { return }

@@ -74,13 +74,6 @@ final class FaviconStore: ObservableObject {
         }
     }
 
-    /// Drop decoded favicon bytes that are not on screen. Tab icons already
-    /// shown stay put; the next miss fetches again.
-    func releaseTransportCache() {
-        memory.removeAllObjects()
-        Self.session.configuration.urlCache?.removeAllCachedResponses()
-    }
-
     func remove(tabID: UUID) {
         jobs[tabID]?.cancel()
         jobs[tabID] = nil

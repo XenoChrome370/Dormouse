@@ -1,7 +1,7 @@
 import Foundation
 import os
 
-struct HistoryEntry: Identifiable, Codable, Equatable {
+struct HistoryEntry: Identifiable, Codable, Equatable, Sendable {
     var url: URL
     var title: String
     var host: String
@@ -11,7 +11,7 @@ struct HistoryEntry: Identifiable, Codable, Equatable {
     var id: String { url.absoluteString }
 }
 
-struct HistoryMatch: Identifiable, Equatable {
+struct HistoryMatch: Identifiable, Equatable, Sendable {
     var url: URL
     var title: String
     var host: String
@@ -120,7 +120,11 @@ final class SessionHistory: ObservableObject {
         return entries.first(where: { $0.url.absoluteString == normalized.absoluteString })?.title
     }
 
-    func suggestions(matching query: String, limit: Int = suggestionCap) -> [HistoryMatch] {
+    nonisolated static func suggestions(
+        matching query: String,
+        in entries: [HistoryEntry],
+        limit: Int = suggestionCap
+    ) -> [HistoryMatch] {
         let needle = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !needle.isEmpty, limit > 0 else { return [] }
         var ranked: [(entry: HistoryEntry, score: Int)] = []
@@ -207,7 +211,7 @@ final class SessionHistory: ObservableObject {
         }
     }
 
-    private static func detail(for url: URL) -> String {
+    nonisolated private static func detail(for url: URL) -> String {
         let host = url.host ?? ""
         var path = url.path
         if path == "/" { path = "" }

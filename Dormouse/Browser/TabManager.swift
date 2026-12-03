@@ -977,8 +977,8 @@ final class TabManager: ObservableObject {
     }
 
     /// Record tabs that just left the screen. Optional unloading is separate.
-    /// Background pages are taken out of the window. WebKit suspends a page
-    /// only once it is idle and detached; hiding it is not enough.
+    /// Background pages leave the window but remain runnable under WebKit's
+    /// inactive scheduling policy.
     private func noteVisibilityChange(from previous: Set<UUID>) {
         let visible = visibleTabIDs()
         let now = Date()
@@ -1023,8 +1023,7 @@ final class TabManager: ObservableObject {
     private func detachBackgroundWebView(_ webView: WKWebView) {
         if webView.fullscreenState != .notInFullscreen { return }
         if webView.cameraCaptureState == .active || webView.microphoneCaptureState == .active { return }
-        // `isHidden` keeps the view in the hierarchy. Suspension starts when
-        // the view leaves the window, while it is still marked visible.
+        // Keep background views out of the window without suspending their pages.
         guard webView.superview != nil else { return }
         webView.removeFromSuperview()
     }

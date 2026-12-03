@@ -1,13 +1,10 @@
-import Darwin
 import Foundation
 import WebKit
 
 /// WebKit configuration for every browsing context.
 ///
-/// A page that leaves the window stays loaded. It is detached and, once idle,
-/// suspended: compositor surfaces and decoded images go, the document stays,
-/// and switching back thaws that same page. There is no spare content process
-/// and no connection opened before the navigation that needs it.
+/// A page that leaves the window stays loaded and runnable, so switching back
+/// does not wait for a suspended page to resume. WebKit owns its resource cache.
 @MainActor
 enum PageConfiguration {
     /// Created on the first private tab. Normal browsing never allocates it.
@@ -22,8 +19,6 @@ enum PageConfiguration {
         return kind.init()
     }()
     private static var didPrepare = false
-    private static var pressureSource: DispatchSourceMemoryPressure?
-    private static var lastRelief = Date.distantPast
 
     static func makeConfiguration(privateBrowsing: Bool) -> WKWebViewConfiguration {
         prepareProcess()
@@ -43,15 +38,14 @@ enum PageConfiguration {
         config.suppressesIncrementalRendering = false
         config.preferences.isElementFullscreenEnabled = true
         config.preferences.javaScriptCanOpenWindowsAutomatically = true
-        // Suspend releases GPU backing stores once the view is idle and out of
-        // the window. It does not destroy the document.
-        config.preferences.inactiveSchedulingPolicy = .suspend
+        // Keep hidden pages running so they are immediately responsive when selected.
+        config.preferences.inactiveSchedulingPolicy = .none
         config.mediaTypesRequiringUserActionForPlayback = mediaTypesRequiringUserAction
         config.defaultWebpagePreferences.allowsContentJavaScript = true
     }
 
-    /// Video that starts by itself pins graphics memory, so `.suspend` never
-    /// gets an idle page. A video the user starts still plays in the background.
+    /// Keep video click-to-play as the default; user-started playback continues
+    /// when its tab is in the background.
     static var mediaTypesRequiringUserAction: WKAudiovisualMediaTypes {
         BrowserPreferences.shared.allowVideoAutoplay ? [] : .video
     }
@@ -66,8 +60,7 @@ enum PageConfiguration {
         webView.layer?.isOpaque = true
     }
 
-    /// Drop legacy storage-policy keys and keep Foundation's cache small.
-    /// The content process starts with the first page, not before it.
+    /// Drop legacy storage-policy keys. The content process starts with the first page.
     static func prepareProcess() {
         guard !didPrepare else { return }
         didPrepare = true
@@ -75,11 +68,6 @@ enum PageConfiguration {
         defaults.removeObject(forKey: "WebKitStorageBlockingPolicy")
         defaults.removeObject(forKey: "BlockStoragePolicy")
         defaults.removeObject(forKey: "dormouse.blockThirdPartyCookies")
-        let cache = URLCache.shared
-        if cache.memoryCapacity > 4 * 1024 * 1024 {
-            cache.memoryCapacity = 4 * 1024 * 1024
-        }
-        installMemoryRelief()
     }
 
     private static func privateStore() -> WKWebsiteDataStore {
@@ -89,37 +77,4 @@ enum PageConfiguration {
         return created
     }
 
-    private static func installMemoryRelief() {
-        guard pressureSource == nil else { return }
-        let source = DispatchSource.makeMemoryPressureSource(
-            eventMask: [.warning, .critical],
-            queue: .main
-        )
-        source.setEventHandler {
-            Task { @MainActor in
-                relieveMemoryPressure()
-            }
-        }
-        source.resume()
-        pressureSource = source
-    }
-
-    /// macOS is short on memory. Drop caches and hand free pages back.
-    /// Open documents stay loaded; this does not reload a tab.
-    private static func relieveMemoryPressure() {
-        let now = Date()
-        guard now.timeIntervalSince(lastRelief) > 1 else { return }
-        lastRelief = now
-        var stores = [WKWebsiteDataStore.default()]
-        if let sharedPrivateStore {
-            stores.append(sharedPrivateStore)
-        }
-        let types: Set<String> = [WKWebsiteDataTypeMemoryCache]
-        for store in stores {
-            store.removeData(ofTypes: types, modifiedSince: .distantPast) { }
-        }
-        URLCache.shared.removeAllCachedResponses()
-        FaviconStore.shared.releaseTransportCache()
-        _ = malloc_zone_pressure_relief(nil, 0)
-    }
 }

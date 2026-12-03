@@ -56,6 +56,8 @@ struct LocationBar: View {
     @State private var draft: String = ""
     @State private var hoveringOmnibox = false
     @State private var suggestions: [HistoryMatch] = []
+    @State private var suggestionTask: Task<Void, Never>?
+    @State private var suggestionGeneration = 0
     /// The tab is created before this field exists, so the launch-time focus
     /// notification is missed. Claim it once the new-tab page has settled.
     @State private var pendingNewTabFocus = true
@@ -376,23 +378,47 @@ struct LocationBar: View {
 
     private func refreshSuggestions(resetHighlight: Bool = false) {
         let trimmed = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        let next: [HistoryMatch]
-        if focused, !trimmed.isEmpty, !trimmed.hasPrefix("!"), tabs.activeTab?.isPrivate != true {
-            next = SessionHistory.shared.suggestions(matching: trimmed)
-        } else {
-            next = []
+        let shouldSearch = focused
+            && !trimmed.isEmpty
+            && !trimmed.hasPrefix("!")
+            && tabs.activeTab?.isPrivate != true
+        let showSearch = focused && !trimmed.isEmpty && !trimmed.hasPrefix("!")
+        suggestionGeneration += 1
+        let generation = suggestionGeneration
+        suggestionTask?.cancel()
+
+        guard shouldSearch else {
+            updateSuggestions([], query: trimmed, showSearch: showSearch, resetHighlight: resetHighlight)
+            return
         }
+
+        let history = SessionHistory.shared.entries
+        suggestionTask = Task { @MainActor in
+            let next = await Task.detached(priority: .userInitiated) {
+                SessionHistory.suggestions(matching: trimmed, in: history)
+            }.value
+            guard !Task.isCancelled, generation == suggestionGeneration else { return }
+            suggestionTask = nil
+            updateSuggestions(next, query: trimmed, showSearch: showSearch, resetHighlight: resetHighlight)
+        }
+    }
+
+    private func updateSuggestions(
+        _ next: [HistoryMatch],
+        query: String,
+        showSearch: Bool,
+        resetHighlight: Bool
+    ) {
         if next != suggestions {
             suggestions = next
         }
-        let showSearch = focused && !trimmed.isEmpty && !trimmed.hasPrefix("!")
         let currentHighlight = presenter.highlight
         publishAfterUpdate {
             if presenter.suggestions != next {
                 presenter.suggestions = next
             }
-            if presenter.query != trimmed {
-                presenter.query = trimmed
+            if presenter.query != query {
+                presenter.query = query
             }
             if presenter.showsSearch != showSearch {
                 presenter.showsSearch = showSearch
