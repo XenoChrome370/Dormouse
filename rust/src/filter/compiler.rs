@@ -224,8 +224,9 @@ impl ContentRuleCompiler {
         (json, build_generic_css(&generic), stats)
     }
 
-    /// Host-anchored network rules only. Higher scores survive the budget:
-    /// script, XHR, and document/popup rules, then other third-party host blocks.
+    /// Host-anchored network rules only. Script and XHR rules survive first.
+    /// A bare host block is emitted without `media`, so a video page's segment
+    /// requests are not run through the list. Media-only rules lose the budget.
     pub fn compile_fast(&self, filter_text: &str) -> FastCompile {
         let mut blocks: Vec<FastRule> = Vec::new();
         let mut allows: Vec<FastRule> = Vec::new();
@@ -469,9 +470,9 @@ impl SimpleNet {
             return 10_000;
         }
         // Script and XHR rules skip the work that keeps a tab hot. A bare
-        // `||host^` does that for every type. Image and media rules are next:
-        // a resident tab otherwise decodes those bytes and holds them.
-        // Popup-only rules do not, so they lose when the budget is full.
+        // `||host^` is stored for every type except media. Media-only rules
+        // match segment URLs on a video page, which is the wrong place to
+        // spend the budget. Popup-only rules lose when the budget is full.
         let has_script = self.resources.iter().any(|kind| *kind == "script");
         let has_xhr = self.resources.iter().any(|kind| *kind == "raw");
         let has_media = self.resources.iter().any(|kind| *kind == "media");
@@ -480,12 +481,12 @@ impl SimpleNet {
             300
         } else if self.resources.is_empty() {
             240
-        } else if has_media {
-            200
         } else if has_image {
             180
         } else if self.resources == ["document"] {
             70
+        } else if has_media {
+            40
         } else if self.resources == ["popup"] {
             30
         } else {
@@ -541,7 +542,11 @@ impl SimpleNet {
         }
         out.push('"');
         push_case(&mut out, self.match_case);
-        push_resource_types(&mut out, &self.resources);
+        if self.allow {
+            push_resource_types(&mut out, &self.resources);
+        } else {
+            push_block_resource_types(&mut out, &self.resources);
+        }
         push_load_type(&mut out, self.third_party);
         let action = if self.allow {
             "ignore-previous-rules"
@@ -775,7 +780,11 @@ fn write_network_rule(
     push_json_escaped(out, &f.url_pattern);
     out.push('"');
     push_case(out, f.match_case);
-    push_resource_types(out, &f.resource_types);
+    if allow {
+        push_resource_types(out, &f.resource_types);
+    } else {
+        push_block_resource_types(out, &f.resource_types);
+    }
     push_load_type(out, f.load_type_third_party);
     push_domains(out, "if-domain", &f.if_domain);
     push_domains(out, "unless-domain", &f.unless_domain);
@@ -860,6 +869,28 @@ fn push_case(out: &mut String, match_case: bool) {
     if match_case {
         out.push_str(",\"url-filter-is-case-sensitive\":true");
     }
+}
+
+/// Untyped blocks match every request, including media segments. Video and
+/// canvas pages issue those in a tight loop. Exceptions stay untyped so an
+/// `@@||host^` still covers a media-specific block.
+const SCOPED_BLOCK_TYPES: &[&str] = &[
+    "document",
+    "image",
+    "style-sheet",
+    "script",
+    "font",
+    "raw",
+    "svg-document",
+    "popup",
+];
+
+fn push_block_resource_types(out: &mut String, types: &[&str]) {
+    if types.is_empty() {
+        push_resource_types(out, SCOPED_BLOCK_TYPES);
+        return;
+    }
+    push_resource_types(out, types);
 }
 
 fn push_resource_types(out: &mut String, types: &[&str]) {
@@ -1240,6 +1271,64 @@ mod tests {
         assert_eq!(compiled.block_rules, 1);
         assert!(compiled.json.contains("banner"), "{}", compiled.json);
         assert!(!compiled.json.contains("pop0"), "{}", compiled.json);
+    }
+
+    #[test]
+    fn host_blocks_skip_media_segments() {
+        let (json, _, _) = ContentRuleCompiler::default().compile_pair(
+            "||ads.example.com^\n@@||cdn.example.com^\n||clip.example.com^$media\n",
+        );
+        let v: Value = serde_json::from_str(&json).unwrap();
+        let rules = v.as_array().unwrap();
+        let block = rules
+            .iter()
+            .find(|rule| {
+                rule["trigger"]["url-filter"]
+                    .as_str()
+                    .unwrap()
+                    .contains("ads")
+            })
+            .unwrap();
+        let names: Vec<&str> = block["trigger"]["resource-type"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|kind| kind.as_str().unwrap())
+            .collect();
+        assert!(names.contains(&"script"), "{names:?}");
+        assert!(names.contains(&"image"), "{names:?}");
+        assert!(!names.contains(&"media"), "{names:?}");
+        let allow = rules
+            .iter()
+            .find(|rule| {
+                rule["action"]["type"] == "ignore-previous-rules"
+                    && rule["trigger"]["url-filter"]
+                        .as_str()
+                        .unwrap()
+                        .contains("cdn")
+            })
+            .unwrap();
+        assert!(allow["trigger"].get("resource-type").is_none());
+        let media = rules
+            .iter()
+            .find(|rule| {
+                rule["trigger"]["url-filter"]
+                    .as_str()
+                    .unwrap()
+                    .contains("clip")
+            })
+            .unwrap();
+        assert_eq!(media["trigger"]["resource-type"][0], "media");
+    }
+
+    #[test]
+    fn fast_compile_prefers_image_ads_over_media_segments() {
+        let compiled = ContentRuleCompiler::new(1).compile_fast(
+            "||clip.example.net^$media\n||pixel.example.net^$image\n",
+        );
+        assert_eq!(compiled.block_rules, 1);
+        assert!(compiled.json.contains("pixel"), "{}", compiled.json);
+        assert!(!compiled.json.contains("clip"), "{}", compiled.json);
     }
 
     #[test]

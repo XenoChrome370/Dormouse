@@ -47,6 +47,31 @@ struct BrowserTab: Identifiable, Hashable {
     }
 }
 
+/// A tab pulled out of one window, waiting for the next browser window to adopt it.
+@MainActor
+struct TabWindowHandoff {
+    let tab: BrowserTab
+    let webView: WKWebView?
+    let loadState: TabLoadState?
+    let zoom: CGFloat?
+    let ruleRevision: Int?
+    let suspendedState: Any?
+}
+
+@MainActor
+enum TabWindowQueue {
+    private static var pending: [TabWindowHandoff] = []
+
+    static func enqueue(_ handoff: TabWindowHandoff) {
+        pending.append(handoff)
+    }
+
+    static func claim() -> TabWindowHandoff? {
+        guard !pending.isEmpty else { return nil }
+        return pending.removeFirst()
+    }
+}
+
 @MainActor
 final class TabManager: ObservableObject {
     /// Shared strip motion for open/close so keyboard and click paths match.
@@ -143,7 +168,9 @@ final class TabManager: ObservableObject {
                 self?.applyAutoplayPolicy()
             }
         }
-        _ = newTab(privateBrowsing: false)
+        if !adoptPendingWindowTab() {
+            _ = newTab(privateBrowsing: false)
+        }
     }
 
     deinit {
@@ -171,6 +198,12 @@ final class TabManager: ObservableObject {
         var tab = BrowserTab(isPrivate: privateBrowsing)
         let webView = makeWebView(for: tab)
         webViews[tab.id] = webView
+        if let url {
+            // The connection starts here, before the tab strip animates.
+            loadSubmittedPage(webView, url: url)
+            tab.url = url
+            tab.isLoading = true
+        }
         withAnimation(Self.tabStripAnimation) {
             tabs.append(tab)
             // A new tab replaces whichever pane is focused, so it is actually visible.
@@ -184,11 +217,7 @@ final class TabManager: ObservableObject {
             activeTabID = tab.id
         }
 
-        if let url {
-            webView.load(URLRequest(url: url))
-            tab.url = url
-            updateTab(tab)
-        } else if showStartPage {
+        if url == nil, showStartPage {
             loadStartPage(webView, isPrivate: privateBrowsing)
             if focusOmnibox {
                 NotificationCenter.default.post(name: .dormouseFocusLocationBar, object: self)
@@ -200,7 +229,6 @@ final class TabManager: ObservableObject {
 
     func closeTab(_ id: UUID) {
         guard let index = tabs.firstIndex(where: { $0.id == id }) else { return }
-        let previouslyVisible = visibleTabIDs()
         let closing = tabs[index]
         // Remember URL so ⌘⇧T can restore — skip empty new-tab shells.
         if closing.page != .web || closing.url != nil || closing.title != "New Tab" {
@@ -217,9 +245,52 @@ final class TabManager: ObservableObject {
             }
         }
 
+        destroyWebView(for: id)
+        dropFromStrip(id)
+    }
+
+    /// Moves the tab into the next browser window without reloading the page.
+    /// An empty strip gets a fresh tab so this window stays open.
+    @discardableResult
+    func detachForNewWindow(_ id: UUID) -> Bool {
+        guard let tab = tab(for: id) else { return false }
+        let webView = webViews.removeValue(forKey: id)
+        if let webView {
+            if let navigator = objc_getAssociatedObject(webView, &WebViewNavigator.associateKey) as? WebViewNavigator {
+                navigator.tabManager = nil
+            }
+            webView.removeFromSuperview()
+            findQueue.removeAll { $0.0 === webView }
+        }
+        titleObservations[id]?.invalidate()
+        titleObservations.removeValue(forKey: id)
+        urlObservations[id]?.invalidate()
+        urlObservations.removeValue(forKey: id)
+        let handoff = TabWindowHandoff(
+            tab: tab,
+            webView: webView,
+            loadState: loadStates.removeValue(forKey: id),
+            zoom: zoomFactors.removeValue(forKey: id),
+            ruleRevision: appliedRuleRevision.removeValue(forKey: id),
+            suspendedState: suspendedStates.removeValue(forKey: id)
+        )
+        suspendedOrder.removeAll { $0 == id }
+        suspendChecks.remove(id)
+        lastVisible.removeValue(forKey: id)
+        leaveOrder.removeAll { $0 == id }
+        dropFromStrip(id, focusReplacement: false)
+        TabWindowQueue.enqueue(handoff)
+        return true
+    }
+
+    /// Drops a tab from this strip. Caller has already released or transferred its page.
+    /// `focusReplacement` is for a real close. A tab leaving for another window
+    /// should not pull the keyboard back to the blank tab left behind.
+    private func dropFromStrip(_ id: UUID, focusReplacement: Bool = true) {
+        guard let index = tabs.firstIndex(where: { $0.id == id }) else { return }
+        let previouslyVisible = visibleTabIDs()
         let closingLeft = splitLeftID == id
         let closingRight = splitRightID == id
-        destroyWebView(for: id)
         status.set("")
 
         withAnimation(Self.tabStripAnimation) {
@@ -242,10 +313,47 @@ final class TabManager: ObservableObject {
         }
 
         if tabs.isEmpty {
-            newTab()
+            newTab(focusOmnibox: focusReplacement)
         } else {
             noteVisibilityChange(from: previouslyVisible)
         }
+    }
+
+    /// Installs a tab that was moved out of another window. The page is already loaded.
+    private func adoptPendingWindowTab() -> Bool {
+        guard let handoff = TabWindowQueue.claim() else { return false }
+        var tab = handoff.tab
+        tabs = [tab]
+        activeTabID = tab.id
+        if let zoom = handoff.zoom {
+            zoomFactors[tab.id] = zoom
+        }
+        guard let webView = handoff.webView else {
+            if tab.page == .web {
+                if let state = handoff.suspendedState {
+                    suspendedStates[tab.id] = state
+                    suspendedOrder = [tab.id]
+                }
+                _ = ensureWebView(for: tab.id)
+            }
+            return true
+        }
+        webView.isHidden = false
+        webViews[tab.id] = webView
+        loadStates[tab.id] = handoff.loadState ?? TabLoadState()
+        if let revision = handoff.ruleRevision {
+            appliedRuleRevision[tab.id] = revision
+        }
+        if let navigator = objc_getAssociatedObject(webView, &WebViewNavigator.associateKey) as? WebViewNavigator {
+            navigator.tabManager = self
+        }
+        attachPageObservers(to: webView, tabID: tab.id)
+        if tab.isSuspended {
+            tab.isSuspended = false
+            tabs[0] = tab
+        }
+        applyRules(to: webView, id: tab.id)
+        return true
     }
 
     func closeActiveTab() {
@@ -577,7 +685,7 @@ final class TabManager: ObservableObject {
                 updateTab(tab)
             }
         case .url(let destination):
-            webView.load(URLRequest(url: destination))
+            loadSubmittedPage(webView, url: destination)
             if var tab = tab(for: tabID) {
                 tab.url = destination
                 tab.isLoading = true
@@ -632,7 +740,7 @@ final class TabManager: ObservableObject {
         }
         // The error document is an about: page, but the failed URL is still on the tab.
         if webView.url?.scheme?.lowercased() == "about", let failed = activeTab?.url {
-            webView.load(URLRequest(url: failed))
+            loadSubmittedPage(webView, url: failed)
             return
         }
         webView.reload()
@@ -845,8 +953,8 @@ final class TabManager: ObservableObject {
     }
 
     /// Record tabs that just left the screen. Optional unloading is separate.
-    /// Hidden pages are detached so WebKit can drop their compositor surfaces
-    /// without discarding the document.
+    /// Background pages are taken out of the window. WebKit suspends a page
+    /// only once it is idle and detached; hiding it is not enough.
     private func noteVisibilityChange(from previous: Set<UUID>) {
         let visible = visibleTabIDs()
         let now = Date()
@@ -860,30 +968,41 @@ final class TabManager: ObservableObject {
     }
 
     /// After SwiftUI embeds the tab that just became visible, detach the rest.
+    /// A second pass catches a host that put a background page back in the window.
     private func schedulePark() {
         guard !parkScheduled else { return }
         parkScheduled = true
         DispatchQueue.main.async { [weak self] in
             MainActor.assumeIsolated {
                 guard let self else { return }
-                self.parkScheduled = false
-                self.parkHiddenWebViews()
+                self.parkBackgroundWebViews()
+                DispatchQueue.main.async { [weak self] in
+                    MainActor.assumeIsolated {
+                        guard let self else { return }
+                        self.parkScheduled = false
+                        self.parkBackgroundWebViews()
+                    }
+                }
             }
         }
     }
 
-    /// Leave hidden pages out of the window. Fullscreen, camera, and microphone
-    /// own the view, so those stay where WebKit put them.
-    private func parkHiddenWebViews() {
+    /// Leave background pages out of every window. Fullscreen, camera, and
+    /// microphone own the view, so those stay where WebKit put them.
+    private func parkBackgroundWebViews() {
         let visible = visibleTabIDs()
         for (id, webView) in webViews where !visible.contains(id) {
-            if webView.fullscreenState != .notInFullscreen { continue }
-            if webView.cameraCaptureState == .active || webView.microphoneCaptureState == .active { continue }
-            webView.isHidden = true
-            if webView.superview != nil {
-                webView.removeFromSuperview()
-            }
+            detachBackgroundWebView(webView)
         }
+    }
+
+    private func detachBackgroundWebView(_ webView: WKWebView) {
+        if webView.fullscreenState != .notInFullscreen { return }
+        if webView.cameraCaptureState == .active || webView.microphoneCaptureState == .active { return }
+        // `isHidden` keeps the view in the hierarchy. Suspension starts when
+        // the view leaves the window, while it is still marked visible.
+        guard webView.superview != nil else { return }
+        webView.removeFromSuperview()
     }
 
     private func stopUnloadLoop() {
@@ -1088,7 +1207,7 @@ final class TabManager: ObservableObject {
             suspendedOrder.removeAll { $0 == id }
             webView.interactionState = state
         } else if let url = tab.url {
-            webView.load(URLRequest(url: url))
+            loadSubmittedPage(webView, url: url)
         }
         if let zoom = zoomFactors[id] {
             webView.pageZoom = zoom
@@ -1270,6 +1389,15 @@ final class StatusModel: ObservableObject {
     }
 }
 
+/// The load the user just committed. Typing in the omnibox does not call this,
+/// so no connection is opened before submit.
+@MainActor
+private func loadSubmittedPage(_ webView: WKWebView, url: URL) {
+    var request = URLRequest(url: url)
+    request.attribution = .user
+    webView.load(request)
+}
+
 enum InternalPage {
     static let errorBaseURL = URL(string: "about:dormouse-error")!
 
@@ -1280,6 +1408,8 @@ enum InternalPage {
 }
 
 /// Page-world bridge shared by every tab web view. One script instance, one handler name.
+/// The script only reads the link under the pointer. It must not insert elements or write
+/// HTML; that work would run on every page.
 enum PageBridge {
     static let statusHandler = "dormouseStatus"
 
@@ -1360,7 +1490,7 @@ final class WebViewNavigator: NSObject, WKNavigationDelegate, WKUIDelegate {
     func openFromStartPage(_ raw: String, in webView: WKWebView) {
         guard case .url(let destination) = LocationResolver.resolve(raw) else { return }
         pendingNavigationURL = destination
-        webView.load(URLRequest(url: destination))
+        loadSubmittedPage(webView, url: destination)
         mutate { tab in
             tab.url = destination
             tab.isLoading = true
@@ -1728,7 +1858,7 @@ extension WebViewNavigator: WKScriptMessageHandler {
             case "__dormouse_reload__":
                 if let failed = self.tabManager?.tabs.first(where: { $0.id == self.tabID })?.url {
                     self.pendingNavigationURL = failed
-                    webView.load(URLRequest(url: failed))
+                    loadSubmittedPage(webView, url: failed)
                     self.mutate { tab in
                         tab.isLoading = true
                         tab.url = failed

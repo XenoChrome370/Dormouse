@@ -17,7 +17,9 @@ private enum RuleListFile {
         case missing
     }
 
-    private static let defaultsKey = "dormouse.contentRuleStamp"
+    /// Bumped when untyped host blocks are scoped off media. Old stamps name
+    /// a list that still matches every video segment.
+    private static let defaultsKey = "dormouse.contentRuleStamp.2"
 
     static func bundledSource() -> Source {
         guard let url = bundledURL() else { return .missing }
@@ -70,14 +72,51 @@ private enum RuleListFile {
         guard let text = try? String(contentsOf: url, encoding: .utf8) else { return nil }
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmed.first == "[", trimmed.last == "]" else { return nil }
+        let scoped = scopeHostBlocks(trimmed)
         let meta = fileMeta(url)
         let stamp = Stamp(
             byteCount: meta?.byteCount ?? trimmed.utf8.count,
             modifiedMillis: meta?.modifiedMillis ?? -1,
-            identifier: identifier(for: trimmed)
+            identifier: identifier(for: scoped)
         )
-        return (trimmed, stamp)
+        return (scoped, stamp)
     }
+
+    /// Host blocks with no resource type match every request. Media segments
+    /// on a video page are that hot path, so those blocks match every type
+    /// except media. Rules that already name a type, and every exception, stay as written.
+    static func scopeHostBlocks(_ json: String) -> String {
+        guard let data = json.data(using: .utf8),
+              let root = try? JSONSerialization.jsonObject(with: data) as? [Any]
+        else { return json }
+        var changed = false
+        var rules: [Any] = []
+        rules.reserveCapacity(root.count)
+        for item in root {
+            guard var rule = item as? [String: Any],
+                  let action = rule["action"] as? [String: Any],
+                  action["type"] as? String == "block",
+                  var trigger = rule["trigger"] as? [String: Any],
+                  trigger["resource-type"] == nil
+            else {
+                rules.append(item)
+                continue
+            }
+            trigger["resource-type"] = blockResourceTypes
+            rule["trigger"] = trigger
+            rules.append(rule)
+            changed = true
+        }
+        guard changed,
+              let out = try? JSONSerialization.data(withJSONObject: rules, options: [.withoutEscapingSlashes]),
+              let text = String(data: out, encoding: .utf8)
+        else { return json }
+        return text
+    }
+
+    private static let blockResourceTypes = [
+        "document", "image", "style-sheet", "script", "font", "raw", "svg-document", "popup"
+    ]
 }
 
 /// Installs a precompiled EasyList and EasyPrivacy host list as a native
@@ -181,7 +220,7 @@ final class ContentRuleStore: ObservableObject {
         let note = hadBundled
             ? "Full list rejected by WebKit; using the short ad-host list"
             : "Bundled blocklist missing; using the short ad-host list"
-        if await install(json: Self.embeddedFallbackJSON, stamp: nil, note: note) {
+        if await install(json: RuleListFile.scopeHostBlocks(Self.embeddedFallbackJSON), stamp: nil, note: note) {
             return
         }
         isReady = false

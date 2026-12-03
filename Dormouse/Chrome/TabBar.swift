@@ -23,6 +23,7 @@ struct TabBar: View {
     @State private var draggingTabID: UUID?
     @Namespace private var tabSelection
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.openWindow) private var openWindow
 
     /// Tab open/close and tab selection share one motion. Reduce Motion keeps the jump.
     private var stripMotion: Animation? {
@@ -181,7 +182,8 @@ struct TabBar: View {
                     omnibox: omnibox,
                     tab: active,
                     palette: palette,
-                    draggingTabID: $draggingTabID
+                    draggingTabID: $draggingTabID,
+                    onOpenInNewWindow: { openTabInNewWindow(active.id) }
                 )
                 .zIndex(1)
             }
@@ -296,7 +298,8 @@ struct TabBar: View {
             },
             onDuplicate: {
                 tabs.newTab(privateBrowsing: tab.isPrivate, url: tab.url, focusOmnibox: false)
-            }
+            },
+            onOpenInNewWindow: { openTabInNewWindow(tab.id) }
         )
         .opacity(draggingTabID == tab.id ? 0.4 : 1)
         .onHover { hovering in
@@ -313,6 +316,11 @@ struct TabBar: View {
                 tabs.moveTab(from: source, to: tab.id)
             }
         ))
+    }
+
+    private func openTabInNewWindow(_ id: UUID) {
+        guard tabs.detachForNewWindow(id) else { return }
+        openWindow(id: "browser")
     }
 }
 
@@ -446,6 +454,7 @@ private struct ActiveTabSlot: View {
     let tab: BrowserTab
     let palette: ChromePalette
     @Binding var draggingTabID: UUID?
+    var onOpenInNewWindow: () -> Void
     @State private var hovering = false
     @State private var hoveringClose = false
 
@@ -485,6 +494,10 @@ private struct ActiveTabSlot: View {
             }
         ))
         .help(tabHelp)
+        .overlay {
+            CommandClickCatcher(action: onOpenInNewWindow)
+                .allowsHitTesting(false)
+        }
     }
 
     private var showsLeadingMark: Bool {
@@ -839,6 +852,88 @@ struct ChromeMonogram: View {
     }
 }
 
+/// Command-click on a tab. SwiftUI's tap gesture drops modified clicks, and an
+/// overlay that always hit-tests would block selecting, closing, and dragging.
+/// This view stays out of hit testing and swallows only the command-click.
+struct CommandClickCatcher: NSViewRepresentable {
+    var action: () -> Void
+
+    static var isCommandClick: Bool {
+        isCommandClick(NSEvent.modifierFlags)
+    }
+
+    static func isCommandClick(_ flags: NSEvent.ModifierFlags) -> Bool {
+        let flags = flags.intersection(.deviceIndependentFlagsMask)
+        return flags.contains(.command) && !flags.contains(.control) && !flags.contains(.option)
+    }
+
+    func makeNSView(context: Context) -> CommandClickView {
+        let view = CommandClickView()
+        view.action = action
+        return view
+    }
+
+    func updateNSView(_ view: CommandClickView, context: Context) {
+        view.action = action
+    }
+
+    final class CommandClickView: NSView {
+        var action: (() -> Void)?
+        private var monitor: Any?
+        private var armed = false
+
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            removeMonitor()
+            guard window != nil else { return }
+            monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .leftMouseUp]) { [weak self] event in
+                guard let self else { return event }
+                return self.handle(event)
+            }
+        }
+
+        deinit {
+            if let monitor {
+                NSEvent.removeMonitor(monitor)
+            }
+        }
+
+        private func removeMonitor() {
+            armed = false
+            if let monitor {
+                NSEvent.removeMonitor(monitor)
+                self.monitor = nil
+            }
+        }
+
+        private func handle(_ event: NSEvent) -> NSEvent? {
+            guard event.window === window else { return event }
+            let local = convert(event.locationInWindow, from: nil)
+            let inside = bounds.width > 1 && bounds.height > 1 && bounds.contains(local)
+            if event.type == .leftMouseDown {
+                guard inside, event.clickCount == 1, CommandClickCatcher.isCommandClick(event.modifierFlags) else {
+                    return event
+                }
+                armed = true
+                return nil
+            }
+            guard armed else { return event }
+            armed = false
+            if inside {
+                // Opening the window destroys this view. Defer so the monitor
+                // callback returns before the tab, and this monitor, go away.
+                let fire = action
+                DispatchQueue.main.async {
+                    fire?()
+                }
+            }
+            return nil
+        }
+    }
+}
+
 /// Transparent strip that drags the window. Double-click can open a tab.
 struct WindowDragArea: NSViewRepresentable {
     var onDoubleClick: (() -> Void)?
@@ -979,6 +1074,7 @@ private struct ChromeTab: View {
     let onReload: () -> Void
     let onCopyURL: () -> Void
     let onDuplicate: () -> Void
+    let onOpenInNewWindow: () -> Void
     @State private var hoveringClose = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -1023,7 +1119,17 @@ private struct ChromeTab: View {
         .background(tabBackground)
         .contentShape(Rectangle())
         .help(tabHelp)
-        .onTapGesture(perform: onSelect)
+        .onTapGesture {
+            if CommandClickCatcher.isCommandClick {
+                onOpenInNewWindow()
+            } else {
+                onSelect()
+            }
+        }
+        .overlay {
+            CommandClickCatcher(action: onOpenInNewWindow)
+                .allowsHitTesting(false)
+        }
         .contextMenu {
             if tab.page == .web {
                 Button("Reload", action: onReload)
@@ -1033,6 +1139,7 @@ private struct ChromeTab: View {
                 }
                 Divider()
             }
+            Button("Move to New Window", action: onOpenInNewWindow)
             Button("Close Tab", action: onClose)
             Button("Close Other Tabs", action: onCloseOthers)
             if placement == .top {

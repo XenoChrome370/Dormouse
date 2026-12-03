@@ -31,6 +31,7 @@ struct SplitViewContainer: View {
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                             .animation(nil, value: tabs.activeTabID)
                     }
+                    .background(Color(nsColor: .windowBackgroundColor))
                 }
             } else if let id = tabs.activeTabID {
                 page(for: id)
@@ -45,32 +46,41 @@ struct SplitViewContainer: View {
     }
 
     private func pane(id: UUID, focused: Bool) -> some View {
-        page(for: id)
+        page(for: id, focusStripe: focused)
             .transaction { $0.animation = nil }
-            .overlay(alignment: .top) {
-                if focused {
-                    Rectangle()
-                        .fill(Color.accentColor)
-                        .frame(height: 2)
-                        .allowsHitTesting(false)
-                }
-            }
     }
 
     @ViewBuilder
-    private func page(for id: UUID) -> some View {
+    private func page(for id: UUID, focusStripe: Bool = false) -> some View {
         if tabs.tab(for: id)?.page == .history {
             HistoryPanel(tabs: tabs, tabID: id)
+                .overlay(alignment: .top) { focusMark(focusStripe) }
         } else if tabs.tab(for: id)?.page == .downloads {
             DownloadsPanel(tabs: tabs, tabID: id)
+                .overlay(alignment: .top) { focusMark(focusStripe) }
         } else if tabs.tab(for: id)?.page == .bookmarks {
             BookmarksPanel(tabs: tabs, tabID: id)
+                .overlay(alignment: .top) { focusMark(focusStripe) }
         } else if let webView = tabs.webView(for: id) {
-            WebViewHost(webView: webView) {
+            // The focus mark is a 2pt view inside the page host. A SwiftUI
+            // overlay is a full-size layer, and split view would put one on
+            // both panes.
+            WebViewHost(webView: webView, showsFocusStripe: focusStripe) {
                 tabs.focusPane(id)
             }
         } else {
             Color(nsColor: .windowBackgroundColor)
+                .overlay(alignment: .top) { focusMark(focusStripe) }
+        }
+    }
+
+    @ViewBuilder
+    private func focusMark(_ on: Bool) -> some View {
+        if on {
+            Rectangle()
+                .fill(Color.accentColor)
+                .frame(height: 2)
+                .allowsHitTesting(false)
         }
     }
 
@@ -78,7 +88,11 @@ struct SplitViewContainer: View {
         let active = hoveringDivider || dragStartRatio != nil
         return ZStack {
             Rectangle()
-                .fill(Color.primary.opacity(active ? 0.16 : 0.08))
+                .fill(Color(nsColor: .windowBackgroundColor))
+            Rectangle()
+                .fill(Color(nsColor: .separatorColor))
+                .frame(width: 1)
+                .opacity(active ? 0 : 1)
             RoundedRectangle(cornerRadius: 1, style: .continuous)
                 .fill(Color.accentColor.opacity(active ? 0.9 : 0))
                 .frame(width: 2, height: 36)

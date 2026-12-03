@@ -17,6 +17,7 @@ enum KeyboardShortcuts {
                 ("⌃⇧Tab", "Previous Tab"),
                 ("⌘1 … ⌘8", "Jump to Tab 1–8"),
                 ("⌘9", "Jump to Last Tab"),
+                ("⌘-click", "Move Tab to New Window"),
             ]
         ),
         (
