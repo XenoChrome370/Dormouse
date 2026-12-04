@@ -263,6 +263,62 @@ final class TabManager: ObservableObject {
         return tab
     }
 
+    /// Opens `url` in a new tab beside the one that requested it.
+    ///
+    /// Command-clicking a link passes `select: false`, so the tab loads in the
+    /// background exactly like Chrome. Adding Shift makes it foreground instead.
+    @discardableResult
+    func openLinkInNewTab(
+        url: URL,
+        from opener: WKWebView?,
+        select: Bool = false,
+        configuration: WKWebViewConfiguration? = nil
+    ) -> BrowserTab {
+        let previouslyVisible = visibleTabIDs()
+        let privateBrowsing = opener.flatMap { view in
+            tabs.first(where: { webViews[$0.id] === view })?.isPrivate
+        } ?? activeTab?.isPrivate ?? false
+        var tab = BrowserTab(isPrivate: privateBrowsing)
+        let webView = makeWebView(for: tab, configuration: configuration)
+        webViews[tab.id] = webView
+        loadSubmittedPage(webView, url: url)
+        tab.url = url
+        tab.isLoading = true
+        withAnimation(Self.tabStripAnimation) {
+            if let openerID = tabs.first(where: { webViews[$0.id] === opener })?.id,
+               let index = tabs.firstIndex(where: { $0.id == openerID })
+            {
+                tabs.insert(tab, at: index + 1)
+            } else {
+                tabs.append(tab)
+            }
+            if select {
+                if isSplitViewEnabled {
+                    if activeTabID == splitRightID {
+                        splitRightID = tab.id
+                    } else if splitLeftID != nil {
+                        splitLeftID = tab.id
+                    }
+                }
+                activeTabID = tab.id
+            }
+        }
+        noteVisibilityChange(from: previouslyVisible)
+        if !select {
+            // A background tab never occupied a pane, so give it the same idle
+            // policy a tab gets when it leaves the screen.
+            prepareHiddenScheduling(tab.id)
+        }
+        return tab
+    }
+
+    /// A background tab that loaded while hidden never triggered a visibility
+    /// change, so apply the normal inactive policy once its first load settles.
+    func settleBackgroundTab(_ id: UUID) {
+        guard !visibleTabIDs().contains(id) else { return }
+        prepareHiddenScheduling(id)
+    }
+
     func closeTab(_ id: UUID) {
         guard let index = tabs.firstIndex(where: { $0.id == id }) else { return }
         let closing = tabs[index]
@@ -781,6 +837,29 @@ final class TabManager: ObservableObject {
             return
         }
         webView.reload()
+    }
+
+    /// Chrome's ⌘⇧R: reload while bypassing the cache.
+    func hardReload() {
+        guard let webView = activeWebView() else { return }
+        if isCommittedStartPage(webView) {
+            loadStartPage(webView, isPrivate: activeTab?.isPrivate ?? false, replace: true)
+            return
+        }
+        if webView.url?.scheme?.lowercased() == "about", let failed = activeTab?.url {
+            loadSubmittedPage(webView, url: failed)
+            return
+        }
+        webView.reloadFromOrigin()
+    }
+
+    /// Chrome's ⌘P: print the current page.
+    func printActivePage() {
+        guard let webView = activeWebView(), let window = webView.window else { return }
+        let operation = webView.printOperation(with: NSPrintInfo.shared)
+        operation.showsPrintPanel = true
+        operation.showsProgressPanel = true
+        operation.runModal(for: window, delegate: nil, didRun: nil, contextInfo: nil)
     }
     func stopLoading() {
         activeWebView()?.stopLoading()
@@ -1822,6 +1901,27 @@ final class WebViewNavigator: NSObject, WKNavigationDelegate, WKUIDelegate {
             decisionHandler(.download)
             return
         }
+        // Chrome opens a command-clicked link in a background tab (Shift also
+        // switches to it) instead of navigating the current page.
+        if navigationAction.navigationType == .linkActivated,
+           navigationAction.targetFrame != nil,
+           let url = navigationAction.request.url,
+           let scheme = url.scheme?.lowercased(),
+           scheme == "http" || scheme == "https"
+        {
+            let flags = navigationAction.modifierFlags
+                .intersection(.deviceIndependentFlagsMask)
+                .subtracting([.capsLock, .numericPad])
+            if flags.contains(.command) {
+                tabManager?.openLinkInNewTab(
+                    url: url,
+                    from: webView,
+                    select: flags.contains(.shift)
+                )
+                decisionHandler(.cancel)
+                return
+            }
+        }
         // Keep unknown custom schemes inside the app — never bounce to Finder/Launch Services.
         if let scheme = navigationAction.request.url?.scheme?.lowercased(),
            scheme == "dormouse"
@@ -1962,6 +2062,7 @@ final class WebViewNavigator: NSObject, WKNavigationDelegate, WKUIDelegate {
                 NotificationCenter.default.post(name: .dormouseFocusLocationBar, object: tabManager)
             }
         }
+        tabManager?.settleBackgroundTab(tabID)
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
@@ -2000,7 +2101,22 @@ final class WebViewNavigator: NSObject, WKNavigationDelegate, WKUIDelegate {
         for navigationAction: WKNavigationAction,
         windowFeatures: WKWindowFeatures
     ) -> WKWebView? {
-        tabManager?.openSpawnedTab(
+        // ⌘-clicking a `target=_blank` link should still open in the background.
+        if let url = navigationAction.request.url,
+           navigationAction.modifierFlags.contains(.command)
+        {
+            let flags = navigationAction.modifierFlags
+                .intersection(.deviceIndependentFlagsMask)
+                .subtracting([.capsLock, .numericPad])
+            tabManager?.openLinkInNewTab(
+                url: url,
+                from: webView,
+                select: flags.contains(.shift),
+                configuration: configuration
+            )
+            return nil
+        }
+        return tabManager?.openSpawnedTab(
             configuration: configuration,
             requestURL: navigationAction.request.url,
             from: webView

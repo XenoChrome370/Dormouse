@@ -99,15 +99,20 @@ The same catalog appears in Settings → Shortcuts, where it can be filtered.
 | ⌘⇧T | Reopen Closed Tab |
 | ⌘⇧] / ⌘⇧[ | Next / Previous Tab |
 | ⌃Tab / ⌃⇧Tab | Next / Previous Tab |
+| ⌘⌥→ / ⌘⌥← | Next / Previous Tab |
 | ⌘1 … ⌘8 | Jump to Tab 1–8 |
 | ⌘9 | Jump to Last Tab |
+| ⌘-click link | Open Link in New Tab (background) |
+| ⌘⇧-click link | Open Link in New Tab and Switch |
 
 ### Navigation
 
 | Key | Action |
 |-----|--------|
 | ⌘L | Focus Omnibox |
+| ⌘K / ⌘E | Focus Omnibox |
 | ⌘R | Reload |
+| ⌘⇧R | Hard Reload |
 | ⌘. | Stop Loading |
 | ⌘[ / ⌘] | Back / Forward |
 | ⌘F | Find in Page |
@@ -115,6 +120,8 @@ The same catalog appears in Settings → Shortcuts, where it can be filtered.
 | ⌘Y | History |
 | ⌘J | Downloads |
 | ⌘D | Add/Remove Bookmark |
+| ⌘⌥B | Bookmark Manager |
+| ⌘P | Print |
 | ⌘⇧C | Copy Current URL |
 
 ### View

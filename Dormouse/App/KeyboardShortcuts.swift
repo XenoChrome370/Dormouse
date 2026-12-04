@@ -15,16 +15,21 @@ enum KeyboardShortcuts {
                 ("⌘⇧[", "Previous Tab"),
                 ("⌃Tab", "Next Tab"),
                 ("⌃⇧Tab", "Previous Tab"),
+                ("⌘⌥→ / ⌘⌥←", "Next / Previous Tab"),
                 ("⌘1 … ⌘8", "Jump to Tab 1–8"),
                 ("⌘9", "Jump to Last Tab"),
                 ("⌘-click", "Move Tab to New Window"),
+                ("⌘-click link", "Open Link in New Tab"),
+                ("⌘⇧-click link", "Open Link in New Tab and Switch"),
             ]
         ),
         (
             "Navigation",
             [
                 ("⌘L", "Focus Omnibox"),
+                ("⌘K / ⌘E", "Focus Omnibox"),
                 ("⌘R", "Reload"),
+                ("⌘⇧R", "Hard Reload"),
                 ("⌘.", "Stop Loading"),
                 ("⌘[", "Back"),
                 ("⌘]", "Forward"),
@@ -34,6 +39,8 @@ enum KeyboardShortcuts {
                 ("⌘Y", "History"),
                 ("⌘J", "Downloads"),
                 ("⌘D", "Add/Remove Bookmark"),
+                ("⌘⌥B", "Bookmark Manager"),
+                ("⌘P", "Print"),
                 ("⌘⇧C", "Copy Current URL"),
             ]
         ),
@@ -165,6 +172,11 @@ struct BrowserCommands: Commands {
             }
             .keyboardShortcut("r", modifiers: .command)
 
+            Button("Hard Reload") {
+                FocusedBrowser.tabs?.hardReload()
+            }
+            .keyboardShortcut("r", modifiers: [.command, .shift])
+
             Button("Stop Loading") {
                 FocusedBrowser.tabs?.stopLoading()
             }
@@ -189,6 +201,11 @@ struct BrowserCommands: Commands {
                 FocusedBrowser.tabs?.toggleActiveBookmark()
             }
             .keyboardShortcut("d", modifiers: .command)
+
+            Button("Print…") {
+                FocusedBrowser.tabs?.printActivePage()
+            }
+            .keyboardShortcut("p", modifiers: .command)
 
             Divider()
 
@@ -228,6 +245,7 @@ struct BrowserCommands: Commands {
                     NotificationCenter.default.post(name: .dormouseShowBookmarks, object: nil)
                 }
             }
+            .keyboardShortcut("b", modifiers: [.command, .option])
         }
 
         CommandMenu("Downloads") {
@@ -305,6 +323,39 @@ enum BrowserKeyMonitor {
                 }
             }
 
+            // Chrome maps ⌘K and ⌘E to the omnibox. Menu shortcuts do not fire
+            // while a page is first responder, so handle them here.
+            if flags == .command, key == "k" || key == "e" {
+                if let tabs = tabsInKeyWindow() {
+                    NotificationCenter.default.post(name: .dormouseFocusLocationBar, object: tabs)
+                    return nil
+                }
+            }
+
+            // Chrome's ⌘⇧R bypasses the cache. Also unreliable as a menu shortcut
+            // when the page owns first responder.
+            if flags == [.command, .shift], key == "r" {
+                if let tabs = tabsInKeyWindow() {
+                    tabs.hardReload()
+                    return nil
+                }
+            }
+
+            // Chrome's ⌘P print and ⌘⌥B bookmark manager.
+            if flags == .command, key == "p" {
+                if let tabs = tabsInKeyWindow() {
+                    tabs.printActivePage()
+                    return nil
+                }
+            }
+
+            if flags == [.command, .option], key == "b" {
+                if let tabs = tabsInKeyWindow() {
+                    NotificationCenter.default.post(name: .dormouseShowBookmarks, object: tabs)
+                    return nil
+                }
+            }
+
             // Zoom. ⌘+ is Shift+= on a US keyboard, and the menu shortcut does not
             // fire while a page is first responder.
             if let tabs = tabsInKeyWindow() {
@@ -330,6 +381,18 @@ enum BrowserKeyMonitor {
                let tabs = tabsInKeyWindow()
             {
                 if flags.contains(.shift) {
+                    tabs.selectPreviousTab()
+                } else {
+                    tabs.selectNextTab()
+                }
+                return nil
+            }
+
+            // Chrome's ⌘⌥→ / ⌘⌥← also step between tabs (keyCode 124 / 123).
+            if flags == [.command, .option], (event.keyCode == 123 || event.keyCode == 124),
+               let tabs = tabsInKeyWindow()
+            {
+                if event.keyCode == 123 {
                     tabs.selectPreviousTab()
                 } else {
                     tabs.selectNextTab()
