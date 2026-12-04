@@ -109,15 +109,25 @@ final class SessionHistory: ObservableObject {
         let host = normalized.host ?? ""
         let displayTitle = String((trimmed.isEmpty ? host : trimmed).prefix(300))
         var next = entries
+        var indicesChanged = true
         if let index = indexByURL[key] {
-            var entry = next.remove(at: index)
+            var entry = next[index]
             entry.visitCount += 1
             entry.lastVisited = Date()
             if !trimmed.isEmpty {
                 entry.title = displayTitle
             }
             entry.urlKey = key
-            next.insert(entry, at: 0)
+            if index == 0 {
+                // Revisiting the most recent entry (reload, or back to the current
+                // page). Update it in place instead of removing and re-inserting,
+                // which would copy and shift the whole array for no net change.
+                next[index] = entry
+                indicesChanged = false
+            } else {
+                next.remove(at: index)
+                next.insert(entry, at: 0)
+            }
         } else {
             next.insert(
                 HistoryEntry(
@@ -135,7 +145,7 @@ final class SessionHistory: ObservableObject {
             }
         }
         entries = next
-        noteEntriesChanged(immediate: false)
+        noteEntriesChanged(immediate: false, indicesChanged: indicesChanged)
     }
 
     func remove(url: URL) {
@@ -270,8 +280,10 @@ final class SessionHistory: ObservableObject {
         return host + path
     }
 
-    private func noteEntriesChanged(immediate: Bool) {
-        rebuildIndex()
+    private func noteEntriesChanged(immediate: Bool, indicesChanged: Bool = true) {
+        if indicesChanged {
+            rebuildIndex()
+        }
         revision &+= 1
         if immediate {
             persistNow()

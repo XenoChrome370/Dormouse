@@ -91,8 +91,8 @@ final class BookmarkManager: ObservableObject {
     }
 
     func remove(_ bookmark: Bookmark) {
-        guard bookmarks.contains(where: { $0.id == bookmark.id }) else { return }
-        bookmarks.removeAll { $0.id == bookmark.id }
+        guard let index = bookmarks.firstIndex(where: { $0.id == bookmark.id }) else { return }
+        bookmarks.remove(at: index)
         bookmarkURLs.remove(bookmark.url.absoluteString)
         persist()
     }
