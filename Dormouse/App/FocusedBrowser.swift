@@ -107,6 +107,8 @@ struct WindowFocusBinder: NSViewRepresentable {
             }
             guard let window else { return }
             FocusedBrowser.claim(window, tabs: tabs, owner: self)
+            // Lets the strip close this window when its last tab closes.
+            tabs?.hostWindow = window
             markedWindow = window
         }
 

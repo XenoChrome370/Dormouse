@@ -21,6 +21,8 @@ enum KeyboardShortcuts {
                 ("⌘-click", "Move Tab to New Window"),
                 ("⌘-click link", "Open Link in New Tab"),
                 ("⌘⇧-click link", "Open Link in New Tab and Switch"),
+                ("Middle-click link", "Open Link in New Tab"),
+                ("Middle-click tab", "Close Tab"),
             ]
         ),
         (

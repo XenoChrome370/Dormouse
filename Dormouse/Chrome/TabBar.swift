@@ -500,7 +500,7 @@ private struct ActiveTabSlot: View {
         ))
         .help(tab.statusHelp)
         .overlay {
-            CommandClickCatcher(action: onOpenInNewWindow)
+            CommandClickCatcher(action: onOpenInNewWindow, middleAction: { tabs.closeTab(tab.id) })
                 .allowsHitTesting(false)
         }
     }
@@ -866,6 +866,8 @@ struct ChromeMonogram: View {
 /// This view stays out of hit testing and swallows only the command-click.
 struct CommandClickCatcher: NSViewRepresentable {
     var action: () -> Void
+    /// Middle-click on a tab closes it, matching Chromium. Nil when unsupported.
+    var middleAction: (() -> Void)? = nil
 
     static var isCommandClick: Bool {
         isCommandClick(NSEvent.modifierFlags)
@@ -879,17 +881,21 @@ struct CommandClickCatcher: NSViewRepresentable {
     func makeNSView(context: Context) -> CommandClickView {
         let view = CommandClickView()
         view.action = action
+        view.middleAction = middleAction
         return view
     }
 
     func updateNSView(_ view: CommandClickView, context: Context) {
         view.action = action
+        view.middleAction = middleAction
     }
 
     final class CommandClickView: NSView {
         var action: (() -> Void)?
+        var middleAction: (() -> Void)?
         private var monitor: Any?
         private var armed = false
+        private var armedMiddle = false
 
         override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
@@ -897,7 +903,9 @@ struct CommandClickCatcher: NSViewRepresentable {
             super.viewDidMoveToWindow()
             removeMonitor()
             guard window != nil else { return }
-            monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .leftMouseUp]) { [weak self] event in
+            monitor = NSEvent.addLocalMonitorForEvents(
+                matching: [.leftMouseDown, .leftMouseUp, .otherMouseDown, .otherMouseUp]
+            ) { [weak self] event in
                 guard let self else { return event }
                 return self.handle(event)
             }
@@ -911,6 +919,7 @@ struct CommandClickCatcher: NSViewRepresentable {
 
         private func removeMonitor() {
             armed = false
+            armedMiddle = false
             if let monitor {
                 NSEvent.removeMonitor(monitor)
                 self.monitor = nil
@@ -921,6 +930,20 @@ struct CommandClickCatcher: NSViewRepresentable {
             guard event.window === window else { return event }
             let local = convert(event.locationInWindow, from: nil)
             let inside = bounds.width > 1 && bounds.height > 1 && bounds.contains(local)
+            if event.type == .otherMouseDown {
+                guard inside, event.buttonNumber == 2, let middleAction else { return event }
+                armedMiddle = true
+                // Closing may remove this view. Defer so the monitor callback
+                // returns before the tab, and this monitor, go away.
+                DispatchQueue.main.async {
+                    middleAction()
+                }
+                return nil
+            }
+            if event.type == .otherMouseUp, armedMiddle {
+                armedMiddle = false
+                return nil
+            }
             if event.type == .leftMouseDown {
                 guard inside, event.clickCount == 1, CommandClickCatcher.isCommandClick(event.modifierFlags) else {
                     return event
@@ -1141,7 +1164,7 @@ private struct ChromeTab: View {
             }
         }
         .overlay {
-            CommandClickCatcher(action: onOpenInNewWindow)
+            CommandClickCatcher(action: onOpenInNewWindow, middleAction: onClose)
                 .allowsHitTesting(false)
         }
         .contextMenu {

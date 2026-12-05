@@ -124,6 +124,12 @@ final class TabManager: ObservableObject {
     static let warmBackgroundInterval: TimeInterval = 8
     /// Snapshots are smaller than a web process, but they add up. Keep two.
     private static let suspendedStateCap = 2
+    /// Background pages kept live while unloading is off. WebKit gives every
+    /// live page a content process and a compositor surface, so a large idle
+    /// session would hold all of them in memory. Past this many, the pages
+    /// shown longest ago are suspended, snapshotted, and released; the pages
+    /// you actually use stay resident and switch instantly.
+    private static let maxResidentBackgroundPages = 12
     /// Find-bar clear token. U+FFFC can occur in a page and would be selected instead.
     private static let findClearQuery = "\u{E000}\u{E001}dormouse-find-clear\u{E002}"
 
@@ -139,6 +145,10 @@ final class TabManager: ObservableObject {
     @Published private(set) var zoomFactors: [UUID: CGFloat] = [:]
     /// Link target under the pointer. Only the status bubble observes this.
     let status = StatusModel()
+    /// The window hosting this strip, set by the browser chrome. Used to close
+    /// the window when its last tab closes, the way Chromium does. The app keeps
+    /// running afterwards. Weak so a closed window is never retained here.
+    weak var hostWindow: NSWindow?
     @Published var useVerticalTabs: Bool {
         didSet { BrowserPreferences.shared.useVerticalTabs = useVerticalTabs }
     }
@@ -195,6 +205,8 @@ final class TabManager: ObservableObject {
         let title: String
         let isPrivate: Bool
         let page: TabPage
+        /// Position in the strip when it was closed, so reopen can restore it there.
+        let index: Int
     }
 
     init(contentRules: ContentRuleStore) {
@@ -262,7 +274,8 @@ final class TabManager: ObservableObject {
         privateBrowsing: Bool = false,
         url: URL? = nil,
         focusOmnibox: Bool = true,
-        showStartPage: Bool = true
+        showStartPage: Bool = true,
+        insertionIndex: Int? = nil
     ) -> BrowserTab {
         let previouslyVisible = visibleTabIDs()
         var tab = BrowserTab(isPrivate: privateBrowsing)
@@ -274,18 +287,7 @@ final class TabManager: ObservableObject {
             tab.url = url
             tab.isLoading = true
         }
-        withAnimation(Self.tabStripAnimation) {
-            tabs.append(tab)
-            // A new tab replaces whichever pane is focused, so it is actually visible.
-            if isSplitViewEnabled {
-                if activeTabID == splitRightID {
-                    splitRightID = tab.id
-                } else if splitLeftID != nil {
-                    splitLeftID = tab.id
-                }
-            }
-            activeTabID = tab.id
-        }
+        insertTab(tab, after: nil, at: insertionIndex, select: true)
 
         if url == nil, showStartPage {
             loadStartPage(webView, isPrivate: privateBrowsing)
@@ -295,6 +297,35 @@ final class TabManager: ObservableObject {
         }
         noteVisibilityChange(from: previouslyVisible)
         return tab
+    }
+
+    /// Adds a freshly built tab to the strip and optionally selects it.
+    ///
+    /// Chromium opens a tab from a link directly to the right of its opener
+    /// rather than at the end of the strip, so callers pass the opener id.
+    /// `at` restores an explicit position (reopen closed tab). With neither, the
+    /// tab is appended, which is what ⌘T and the new-tab button do.
+    private func insertTab(_ tab: BrowserTab, after openerID: UUID?, at insertionIndex: Int?, select: Bool) {
+        withAnimation(Self.tabStripAnimation) {
+            if let insertionIndex {
+                tabs.insert(tab, at: min(max(0, insertionIndex), tabs.count))
+            } else if let openerID, let index = tabs.firstIndex(where: { $0.id == openerID }) {
+                tabs.insert(tab, at: index + 1)
+            } else {
+                tabs.append(tab)
+            }
+            if select {
+                // A new tab replaces whichever pane is focused, so it is actually visible.
+                if isSplitViewEnabled {
+                    if activeTabID == splitRightID {
+                        splitRightID = tab.id
+                    } else if splitLeftID != nil {
+                        splitLeftID = tab.id
+                    }
+                }
+                activeTabID = tab.id
+            }
+        }
     }
 
     /// Opens `url` in a new tab beside the one that requested it.
@@ -318,25 +349,8 @@ final class TabManager: ObservableObject {
         loadSubmittedPage(webView, url: url)
         tab.url = url
         tab.isLoading = true
-        withAnimation(Self.tabStripAnimation) {
-            if let openerID = tabs.first(where: { webViews[$0.id] === opener })?.id,
-               let index = tabs.firstIndex(where: { $0.id == openerID })
-            {
-                tabs.insert(tab, at: index + 1)
-            } else {
-                tabs.append(tab)
-            }
-            if select {
-                if isSplitViewEnabled {
-                    if activeTabID == splitRightID {
-                        splitRightID = tab.id
-                    } else if splitLeftID != nil {
-                        splitLeftID = tab.id
-                    }
-                }
-                activeTabID = tab.id
-            }
-        }
+        let openerID = tabs.first(where: { webViews[$0.id] === opener })?.id
+        insertTab(tab, after: openerID, at: nil, select: select)
         noteVisibilityChange(from: previouslyVisible)
         if !select {
             // A background tab never occupied a pane, so give it the same idle
@@ -363,7 +377,8 @@ final class TabManager: ObservableObject {
                     url: closing.url,
                     title: closing.title,
                     isPrivate: closing.isPrivate,
-                    page: closing.page
+                    page: closing.page,
+                    index: index
                 )
             )
             if closedTabStack.count > 25 {
@@ -439,10 +454,28 @@ final class TabManager: ObservableObject {
         }
 
         if tabs.isEmpty {
+            // Closing the last tab closes its window (Chromium); the app stays
+            // running, so the next window can restore a fresh strip. Moving a tab
+            // out (`focusReplacement == false`) keeps this window with a blank tab.
+            if focusReplacement, requestWindowClose() {
+                return
+            }
             newTab(focusOmnibox: focusReplacement)
         } else {
             noteVisibilityChange(from: previouslyVisible)
         }
+    }
+
+    /// Asks the hosting window to close, leaving the app running. Returns false
+    /// when no window is known yet, so the caller can fall back to a fresh tab.
+    private func requestWindowClose() -> Bool {
+        guard let hostWindow else { return false }
+        // Defer so the tab mutation finishes and SwiftUI can settle before the
+        // window tears down its views.
+        DispatchQueue.main.async {
+            hostWindow.performClose(nil)
+        }
+        return true
     }
 
     /// Installs a tab that was moved out of another window. The page is already loaded.
@@ -723,7 +756,7 @@ final class TabManager: ObservableObject {
         if closed.page == .bookmarks {
             return showBookmarks()
         }
-        return newTab(privateBrowsing: closed.isPrivate, url: closed.url, focusOmnibox: false)
+        return newTab(privateBrowsing: closed.isPrivate, url: closed.url, focusOmnibox: false, insertionIndex: closed.index)
     }
 
     func copyActiveURL() {
@@ -910,7 +943,8 @@ final class TabManager: ObservableObject {
         from opener: WKWebView
     ) -> WKWebView {
         let previouslyVisible = visibleTabIDs()
-        let privateBrowsing = tabs.first(where: { webViews[$0.id] === opener })?.isPrivate ?? false
+        let openerID = tabs.first(where: { webViews[$0.id] === opener })?.id
+        let privateBrowsing = openerID.flatMap { id in tabs.first(where: { $0.id == id })?.isPrivate } ?? false
         var tab = BrowserTab(isPrivate: privateBrowsing)
         if let requestURL,
            let scheme = requestURL.scheme?.lowercased(),
@@ -919,17 +953,8 @@ final class TabManager: ObservableObject {
         }
         let webView = makeWebView(for: tab, configuration: configuration)
         webViews[tab.id] = webView
-        withAnimation(Self.tabStripAnimation) {
-            tabs.append(tab)
-            if isSplitViewEnabled {
-                if activeTabID == splitRightID {
-                    splitRightID = tab.id
-                } else if splitLeftID != nil {
-                    splitLeftID = tab.id
-                }
-            }
-            activeTabID = tab.id
-        }
+        // A popup opened beside its opener, matching Chromium's new-tab placement.
+        insertTab(tab, after: openerID, at: nil, select: true)
         noteVisibilityChange(from: previouslyVisible)
         return webView
     }
@@ -1076,8 +1101,10 @@ final class TabManager: ObservableObject {
         loadStates[tab.id] = TabLoadState()
         let coordinator = WebViewNavigator(tabID: tab.id, tabManager: self)
         config.userContentController.addUserScript(PageBridge.statusScript)
+        config.userContentController.addUserScript(PageBridge.linkScript)
         config.userContentController.add(coordinator, name: "dormouse")
         config.userContentController.add(coordinator, name: PageBridge.statusHandler)
+        config.userContentController.add(coordinator, name: PageBridge.linkHandler)
 
         let webView = WKWebView(frame: .zero, configuration: config)
         PageConfiguration.tune(webView)
@@ -1240,12 +1267,20 @@ final class TabManager: ObservableObject {
         if webView.superview !== host {
             host.addSubview(webView)
         }
-        webView.frame = host.bounds
+        // Keep the page at its last size. Resizing it to the parking host would
+        // force a fresh full-size compositor surface and a relayout for a page
+        // that is on its way to idle; a smaller pane keeps a smaller surface.
+        if webView.frame.isEmpty {
+            webView.frame = host.bounds
+        }
     }
 
     private func holdingHost(for window: NSWindow, content: NSView) -> NSView {
         let key = ObjectIdentifier(window)
         if let host = holdingHosts[key]?.view { return host }
+        // A window that closed may leave a stale entry behind. ObjectIdentifiers
+        // are reused, so drop the dead one before creating a new host.
+        holdingHosts = holdingHosts.filter { $0.value.view != nil }
         let host = NSView(frame: NSRect(x: -8_000, y: -8_000, width: 1_200, height: 800))
         host.translatesAutoresizingMaskIntoConstraints = true
         host.autoresizingMask = []
@@ -1289,6 +1324,7 @@ final class TabManager: ObservableObject {
             if suspendChecks.contains(id) || playbackActive.contains(id) { continue }
             detachBackgroundWebView(webView)
         }
+        pruneHoldingHosts()
     }
 
     private func detachBackgroundWebView(_ webView: WKWebView) {
@@ -1297,6 +1333,20 @@ final class TabManager: ObservableObject {
         // Detach so an idle page can be suspended. The page stays loaded.
         guard webView.superview != nil else { return }
         webView.removeFromSuperview()
+    }
+
+    /// Drop an offscreen parking host once it holds no page. Leaving empty hosts
+    /// in the window keeps a view around for every tab that ever went idle.
+    private func pruneHoldingHosts() {
+        for (key, held) in holdingHosts {
+            guard let host = held.view else {
+                holdingHosts.removeValue(forKey: key)
+                continue
+            }
+            guard host.subviews.isEmpty else { continue }
+            host.removeFromSuperview()
+            holdingHosts.removeValue(forKey: key)
+        }
     }
 
     private func installMemoryPressureHandler() {
@@ -1388,6 +1438,25 @@ final class TabManager: ObservableObject {
             && !tab.canGoForward
     }
 
+    /// Hidden pages that exceed the resident budget, oldest first. Only quiet,
+    /// visited pages are candidates; the tab just left, pages that are loading,
+    /// playing, or capturing a device are never evicted here. The unload toggle
+    /// and a critical memory event already release everything they can, so the
+    /// budget only matters while pages are otherwise kept resident.
+    private func overBudgetHiddenIDs(visible: Set<UUID>, warmID: UUID?) -> Set<UUID> {
+        guard !BrowserPreferences.shared.lazyLoadBackgroundTabs else { return [] }
+        let candidates: [(id: UUID, shown: Date)] = tabs.compactMap { tab in
+            let id = tab.id
+            guard !visible.contains(id), id != warmID, tab.page == .web, tab.url != nil else { return nil }
+            guard let webView = webViews[id], !keepsPageAlive(webView), !tab.isLoading else { return nil }
+            guard !playbackActive.contains(id) else { return nil }
+            return (id, lastVisible[id] ?? .distantPast)
+        }
+        let overflow = candidates.count - Self.maxResidentBackgroundPages
+        guard overflow > 0 else { return [] }
+        return Set(candidates.sorted { $0.shown < $1.shown }.prefix(overflow).map { $0.id })
+    }
+
     /// Suspend quiet hidden processes. Release an abandoned new tab after the
     /// warm window. The unload toggle, and a critical memory event, release
     /// idle visited pages too. Returns whether a later pass might decide more.
@@ -1398,6 +1467,11 @@ final class TabManager: ObservableObject {
         let unloadEnabled = BrowserPreferences.shared.lazyLoadBackgroundTabs
         leaveOrder.removeAll { self.tab(for: $0) == nil }
         let warmID = warmHiddenID(now: now, visible: visible)
+        // Bound how many hidden pages stay resident. Unloading-off keeps pages
+        // live for an instant switch, but a big idle session must not hold a
+        // content process for every tab. Pages past the budget are released
+        // with a snapshot, exactly like the unload toggle does.
+        let overBudget = overBudgetHiddenIDs(visible: visible, warmID: warmID)
         var stillWaiting = false
 
         for id in visible {
@@ -1456,7 +1530,7 @@ final class TabManager: ObservableObject {
             }
             let releaseVisited = allowCriticalUnload && id != warmID && tab.url != nil
             let releaseBlank = blank && age >= Self.warmBackgroundInterval
-            let wantsRelease = (unloadEnabled && id != warmID) || releaseBlank || releaseVisited
+            let wantsRelease = (unloadEnabled && id != warmID) || releaseBlank || releaseVisited || overBudget.contains(id)
 
             if wantsRelease, processSuspended.contains(id) {
                 let keepState = tab.url != nil
@@ -1476,6 +1550,7 @@ final class TabManager: ObservableObject {
             stillWaiting = true
             requestHiddenResolution(id, releaseIfQuiet: wantsRelease)
         }
+        pruneHoldingHosts()
         return stillWaiting
     }
 
@@ -1905,6 +1980,8 @@ enum InternalPage {
 /// HTML; that work would run on every page.
 enum PageBridge {
     static let statusHandler = "dormouseStatus"
+    /// Middle-click on a link. The body is the link's absolute URL.
+    static let linkHandler = "dormouseLink"
 
     static let statusScript = WKUserScript(
         source: """
@@ -1922,6 +1999,25 @@ enum PageBridge {
           }, true);
           addEventListener("mouseout", function(event) {
             if (!event.relatedTarget) send("");
+          }, true);
+        })();
+        """,
+        injectionTime: .atDocumentEnd,
+        forMainFrameOnly: true
+    )
+
+    /// Opens middle-clicked links in a background tab, like Chromium. Only
+    /// anchors with an href are touched; the page's own clicks are left alone.
+    static let linkScript = WKUserScript(
+        source: """
+        (function(){
+          addEventListener("auxclick", function(event) {
+            if (event.button !== 1 || event.defaultPrevented) return;
+            var target = event.target;
+            var link = target && target.closest ? target.closest("a[href]") : null;
+            if (!link || !link.href) return;
+            event.preventDefault();
+            try { webkit.messageHandlers.\(linkHandler).postMessage(link.href); } catch (e) {}
           }, true);
         })();
         """,
@@ -1976,6 +2072,7 @@ final class WebViewNavigator: NSObject, WKNavigationDelegate, WKUIDelegate {
         let controller = trackedWebView?.configuration.userContentController
         controller?.removeScriptMessageHandler(forName: "dormouse")
         controller?.removeScriptMessageHandler(forName: PageBridge.statusHandler)
+        controller?.removeScriptMessageHandler(forName: PageBridge.linkHandler)
         trackedWebView = nil
     }
 
@@ -2020,9 +2117,7 @@ final class WebViewNavigator: NSObject, WKNavigationDelegate, WKUIDelegate {
            let scheme = url.scheme?.lowercased(),
            scheme == "http" || scheme == "https"
         {
-            let flags = navigationAction.modifierFlags
-                .intersection(.deviceIndependentFlagsMask)
-                .subtracting([.capsLock, .numericPad])
+            let flags = Self.clickModifierFlags(for: navigationAction)
             if flags.contains(.command) {
                 tabManager?.openLinkInNewTab(
                     url: url,
@@ -2212,13 +2307,10 @@ final class WebViewNavigator: NSObject, WKNavigationDelegate, WKUIDelegate {
         for navigationAction: WKNavigationAction,
         windowFeatures: WKWindowFeatures
     ) -> WKWebView? {
-        // ⌘-clicking a `target=_blank` link should still open in the background.
-        if let url = navigationAction.request.url,
-           navigationAction.modifierFlags.contains(.command)
-        {
-            let flags = navigationAction.modifierFlags
-                .intersection(.deviceIndependentFlagsMask)
-                .subtracting([.capsLock, .numericPad])
+        let flags = Self.clickModifierFlags(for: navigationAction)
+        // ⌘-clicking a `target=_blank` link (or a JS `window.open` from a click
+        // handler) should still open in the background rather than steal focus.
+        if let url = navigationAction.request.url, flags.contains(.command) {
             tabManager?.openLinkInNewTab(
                 url: url,
                 from: webView,
@@ -2232,6 +2324,22 @@ final class WebViewNavigator: NSObject, WKNavigationDelegate, WKUIDelegate {
             requestURL: navigationAction.request.url,
             from: webView
         )
+    }
+
+    /// Modifier keys for a click that is opening a page.
+    ///
+    /// `WKNavigationAction` usually reports them for a link activation, but a
+    /// `window.open` issued from a click handler can arrive with an empty set.
+    /// In that case, fall back to the modifier state at callback time.
+    private static func clickModifierFlags(for action: WKNavigationAction) -> NSEvent.ModifierFlags {
+        let ignored: NSEvent.ModifierFlags = [.capsLock, .numericPad, .function]
+        let reported = action.modifierFlags
+            .intersection(.deviceIndependentFlagsMask)
+            .subtracting(ignored)
+        if !reported.isEmpty { return reported }
+        return NSEvent.modifierFlags
+            .intersection(.deviceIndependentFlagsMask)
+            .subtracting(ignored)
     }
 
     func webView(
@@ -2368,6 +2476,21 @@ extension WebViewNavigator: WKScriptMessageHandler {
                 self.tabManager?.status.set(text)
                 // Hovering a link is a strong signal it will be clicked next.
                 NavigationPreheat.shared.expect(text)
+            }
+            return
+        }
+        if name == PageBridge.linkHandler {
+            let href = body
+            Task { @MainActor in
+                guard isMainFrame,
+                      let webView,
+                      let href,
+                      let url = URL(string: href),
+                      let scheme = url.scheme?.lowercased(),
+                      scheme == "http" || scheme == "https"
+                else { return }
+                // Chromium opens a middle-clicked link in the background.
+                self.tabManager?.openLinkInNewTab(url: url, from: webView, select: false)
             }
             return
         }
