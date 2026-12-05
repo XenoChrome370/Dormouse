@@ -7,6 +7,7 @@ The page renderer is Apple's system WebKit, the same engine used by Safari. Dorm
 ## Features
 
 - **Tabs** — top bar or a vertical sidebar, split view with two live panes, private tabs, and reopen closed tabs. Background tabs keep their `WKWebView`, scroll position, and back-forward list.
+- **Session restore** — the tabs and windows from your last session come back in order, with the selected tab and split panes. Only metadata is restored at launch; a page's `WKWebView` is created when you switch to that tab. Private tabs are never saved.
 - **Omnibox** — resolves a typed address to a URL, otherwise searches with Google, Bing, DuckDuckGo, or Startpage. Suggestions use local browsing history.
 - **History** — searchable, persistent local history, capped at 10,000 pages. Private tabs are never recorded.
 - **Bookmarks** — add or remove the active page with the Safari-style star or ⌘D, with a searchable persistent favorites grid. Cards render lazily with text/vector icons only; they do not create WebViews or page thumbnails.
@@ -19,7 +20,7 @@ The page renderer is Apple's system WebKit, the same engine used by Safari. Dorm
 ```
 Dormouse/                 SwiftUI app
 ├── App/                  Entry, app state, menu commands, settings, preferences
-├── Browser/              Tab manager, WKWebView hosts, split view, start page, history and downloads
+├── Browser/              Tab manager, WKWebView hosts, split view, start page, session restore, history and downloads
 ├── Chrome/               Tab bar, location bar, find bar, history/download panels, favicons
 ├── Engine/               WKWebView configuration + content-rule install
 └── Resources/            Bundled blocklist and start page (`StartPage/index.html`)
@@ -41,6 +42,10 @@ Unloading background tabs is off by default. Turn it on in Settings → Performa
 
 History is saved locally in the app's Application Support directory and is capped at 10,000 pages. Private tabs are excluded. Use "Clear History…" in Settings → Performance to erase it.
 
+### Session restore
+
+The tab strip, split panes, and window count are written to `Application Support/Dormouse/Browser/session.json` when tabs change and flushed on quit. On launch the app reads that metadata only: background tabs stay as lightweight tab records, and their `WKWebView` is created the first time the tab is shown. That keeps cold start and memory the same as opening a single tab. Private tabs are dropped, and a window that only held a fresh start page is not saved.
+
 ### Downloads
 
 WebKit handles downloads and writes files to the user's Downloads folder. The Downloads page (⌘J) tracks progress and completed files across launches; clearing its list does not delete downloaded files.
@@ -59,6 +64,7 @@ A normal Xcode build does not need Rust or a network connection. Rust is only fo
 - Xcode 15.3+ (Swift 5.10)
 - [XcodeGen](https://github.com/yonaskolb/XcodeGen) (`brew install xcodegen`), only when regenerating the project after editing `project.yml`
 - Rust toolchain, only when refreshing the blocklist or running compiler tests
+- An Apple Developer account with a **Developer ID Application** certificate, only for signed and notarized distribution
 
 ## Build
 
@@ -78,11 +84,47 @@ The checked-in `Dormouse.xcodeproj` is generated from `project.yml` and is what 
 
 This is a maintenance script, not part of the app build. It downloads EasyList, compiles it with the Rust tool, and rewrites `Dormouse/Resources/Blocker/blocker.json`. Commit the updated JSON.
 
-### Rust unit tests
+### Tests
+
+Swift unit tests cover local persistence — history normalization and ranking, bookmarks, downloads, and session snapshots. They exercise model code with temporary files and do not create web views.
 
 ```bash
-cd rust && cargo test
+xcodebuild test -project Dormouse.xcodeproj -scheme Dormouse -destination 'platform=macOS'
 ```
+
+The Rust rule compiler keeps its own tests:
+
+```bash
+cargo test --manifest-path rust/Cargo.toml
+```
+
+`.github/workflows/ci.yml` runs both on a macOS runner. `xcodegen generate` is part of the workflow, and it fails if `MARKETING_VERSION` no longer matches the released version.
+
+## Distribution
+
+App Sandbox and Hardened Runtime are enabled for every build. Signing, notarization, and packaging need an Apple Developer account; **this repository contains no team ID or credentials**.
+
+Before distributing, provide:
+
+1. Your 10-character **Apple Developer Team ID** — set `DEVELOPMENT_TEAM` in [project.yml](project.yml), or pass `DORMOUSE_TEAM_ID=…` to the packaging script.
+2. A **Developer ID Application** certificate in your login keychain.
+3. Notary credentials, stored once:
+   ```bash
+   xcrun notarytool store-credentials "dormouse-notary" \
+     --apple-id "you@example.com" \
+     --team-id "ABCDE12345" \
+     --password "app-specific-password"
+   ```
+   (Use an app-specific password from appleid.apple.com.)
+
+Then:
+
+```bash
+DORMOUSE_TEAM_ID=ABCDE12345 ./scripts/package.sh
+./scripts/notarize.sh dist/Dormouse-<version>.dmg
+```
+
+`package.sh` archives with Developer ID signing, verifies the signature and Hardened Runtime, and writes `dist/Dormouse-<version>.dmg`. `notarize.sh` submits the disk image, waits for Apple, staples the ticket, and validates it with `spctl`. Both scripts stop with instructions when the team ID or credentials are missing. If you distribute a zip instead of a DMG, notarize and staple the `.app` before zipping.
 
 ## Shortcuts
 

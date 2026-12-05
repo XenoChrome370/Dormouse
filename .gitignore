@@ -8,6 +8,13 @@ xcuserdata/
 *.moved-aside
 *.xcuserstate
 
+# Distribution
+build/
+dist/
+*.xcarchive
+*.dmg
+*.pkg
+
 # Rust
 rust/target/
 Dormouse/Bridging/Generated/

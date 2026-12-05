@@ -7,13 +7,21 @@ struct DormouseApp: App {
 
     var body: some Scene {
         WindowGroup(id: "browser") {
-            BrowserView()
-                .environmentObject(appState)
-                .task {
-                    BrowserKeyMonitor.install()
-                    await appState.bootstrap()
+            Group {
+                if AppRuntime.isRunningTests {
+                    // Tests only exercise model code. Skip the browser window,
+                    // which would restore a session and start WebKit.
+                    Color.clear
+                } else {
+                    BrowserView()
+                        .environmentObject(appState)
+                        .task {
+                            BrowserKeyMonitor.install()
+                            await appState.bootstrap()
+                        }
                 }
-                .frame(minWidth: 900, minHeight: 600)
+            }
+            .frame(minWidth: 900, minHeight: 600)
         }
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1180, height: 760)
@@ -45,9 +53,11 @@ struct DormouseApp: App {
         }
 
         private func flushStores() {
+            guard !AppRuntime.isRunningTests else { return }
             SessionHistory.shared.flush()
             BookmarkManager.shared.flush()
             DownloadManager.shared.flush()
+            TabSessionStore.shared.flush()
         }
     }
 }

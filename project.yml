@@ -15,9 +15,17 @@ settings:
     MACOSX_DEPLOYMENT_TARGET: "14.0"
     ENABLE_HARDENED_RUNTIME: YES
     PRODUCT_NAME: Dormouse
-    MARKETING_VERSION: "0.1.0"
-    CURRENT_PROJECT_VERSION: "1"
+    MARKETING_VERSION: "1.4.5"
+    CURRENT_PROJECT_VERSION: "140"
     DEAD_CODE_STRIPPING: YES
+    ENABLE_USER_SCRIPT_SANDBOXING: YES
+    STRING_CATALOG_GENERATE_SYMBOLS: YES
+    # Signing is intentionally left team-less so local builds and CI use ad-hoc
+    # signing. Uncomment DEVELOPMENT_TEAM (or pass DEVELOPMENT_TEAM=… to
+    # xcodebuild) with your 10-character Apple Developer Team ID before
+    # archiving for distribution. See scripts/package.sh and scripts/notarize.sh.
+    CODE_SIGN_STYLE: Automatic
+    # DEVELOPMENT_TEAM: ABCDE12345
   configs:
     Release:
       SWIFT_OPTIMIZATION_LEVEL: "-O"
@@ -53,3 +61,37 @@ targets:
         LD_RUNPATH_SEARCH_PATHS:
           - "$(inherited)"
           - "@executable_path/../Frameworks"
+
+  DormouseTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources:
+      - path: DormouseTests
+    dependencies:
+      - target: Dormouse
+    settings:
+      base:
+        PRODUCT_NAME: DormouseTests
+        PRODUCT_BUNDLE_IDENTIFIER: app.dormouse.browser.tests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/Dormouse.app/Contents/MacOS/Dormouse"
+        BUNDLE_LOADER: "$(TEST_HOST)"
+
+schemes:
+  Dormouse:
+    build:
+      targets:
+        Dormouse: all
+        DormouseTests: [test]
+    run:
+      config: Debug
+    test:
+      config: Debug
+      targets:
+        - DormouseTests
+    profile:
+      config: Release
+    analyze:
+      config: Debug
+    archive:
+      config: Release

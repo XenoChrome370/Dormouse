@@ -3,6 +3,7 @@ import SwiftUI
 
 struct BrowserView: View {
     @EnvironmentObject private var appState: AppState
+    @Environment(\.openWindow) private var openWindow
     @StateObject private var session = WindowSessionBridge()
 
     var body: some View {
@@ -13,6 +14,13 @@ struct BrowserView: View {
         )
         .background(WindowFocusBinder(tabs: tabs))
         .onAppear { FocusedBrowser.activate(tabs) }
+        .task {
+            // The first window restores its own tabs inline; the rest are opened
+            // after it is on screen so restoring never delays the first frame.
+            TabSessionStore.shared.startRestoredWindowsIfNeeded {
+                openWindow(id: "browser")
+            }
+        }
         .onOpenURL { url in
             FocusedBrowser.activate(tabs)
             tabs.newTab(url: url)

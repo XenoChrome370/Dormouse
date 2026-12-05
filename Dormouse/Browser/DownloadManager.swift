@@ -36,7 +36,10 @@ struct BrowserDownload: Identifiable, Codable, Equatable {
 
 @MainActor
 final class DownloadManager: NSObject, ObservableObject, WKDownloadDelegate {
-    static let shared = DownloadManager()
+    static let shared = DownloadManager(
+        metadataURL: defaultMetadataURL,
+        downloadDirectory: FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask)[0]
+    )
 
     @Published private(set) var downloads: [BrowserDownload] = []
     @Published private(set) var storageError: String?
@@ -52,12 +55,11 @@ final class DownloadManager: NSObject, ObservableObject, WKDownloadDelegate {
     private var reservedDestinations: Set<URL> = []
     private let persistenceQueue = DispatchQueue(label: "app.dormouse.downloads.persistence", qos: .utility)
 
-    private override init() {
-        let supportDirectory = Self.applicationSupportDirectory
-        metadataURL = supportDirectory
-            .appendingPathComponent("Browser", isDirectory: true)
-            .appendingPathComponent("downloads.json")
-        downloadDirectory = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask)[0]
+    /// Both locations are injectable so metadata recovery and persistence can
+    /// be exercised without writing to the user's real folders.
+    init(metadataURL: URL, downloadDirectory: URL) {
+        self.metadataURL = metadataURL
+        self.downloadDirectory = downloadDirectory
         super.init()
         do {
             let data = try Data(contentsOf: metadataURL)
@@ -260,7 +262,7 @@ final class DownloadManager: NSObject, ObservableObject, WKDownloadDelegate {
     }
 
     private func persist() {
-        let snapshot = downloads.filter { !$0.isPrivate }
+        let snapshot = Self.persistedItems(downloads)
         let destination = metadataURL
         let logger = Self.logger
         persistenceQueue.async { [weak self] in
@@ -283,8 +285,19 @@ final class DownloadManager: NSObject, ObservableObject, WKDownloadDelegate {
         }
     }
 
+    /// Private downloads stay in memory only.
+    nonisolated static func persistedItems(_ downloads: [BrowserDownload]) -> [BrowserDownload] {
+        downloads.filter { !$0.isPrivate }
+    }
+
     private static var applicationSupportDirectory: URL {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("Dormouse", isDirectory: true)
+    }
+
+    private static var defaultMetadataURL: URL {
+        applicationSupportDirectory
+            .appendingPathComponent("Browser", isDirectory: true)
+            .appendingPathComponent("downloads.json")
     }
 }

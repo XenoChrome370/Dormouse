@@ -11,7 +11,7 @@ struct Bookmark: Identifiable, Codable, Equatable {
 
 @MainActor
 final class BookmarkManager: ObservableObject {
-    static let shared = BookmarkManager()
+    static let shared = BookmarkManager(storageURL: defaultStorageURL)
 
     @Published private(set) var bookmarks: [Bookmark] = []
     @Published private(set) var storageError: String?
@@ -21,10 +21,9 @@ final class BookmarkManager: ObservableObject {
     private let persistenceQueue = DispatchQueue(label: "app.dormouse.bookmarks.persistence", qos: .utility)
     private var bookmarkURLs: Set<String> = []
 
-    private init() {
-        persistenceURL = Self.applicationSupportDirectory
-            .appendingPathComponent("Browser", isDirectory: true)
-            .appendingPathComponent("bookmarks.json")
+    /// `storageURL` is injectable so persistence can be exercised in tests.
+    init(storageURL: URL) {
+        persistenceURL = storageURL
         do {
             let data = try Data(contentsOf: persistenceURL)
             bookmarks = try JSONDecoder().decode([Bookmark].self, from: data)
@@ -153,5 +152,11 @@ final class BookmarkManager: ObservableObject {
     private static var applicationSupportDirectory: URL {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("Dormouse", isDirectory: true)
+    }
+
+    private static var defaultStorageURL: URL {
+        applicationSupportDirectory
+            .appendingPathComponent("Browser", isDirectory: true)
+            .appendingPathComponent("bookmarks.json")
     }
 }

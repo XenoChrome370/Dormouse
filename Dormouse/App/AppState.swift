@@ -2,6 +2,13 @@ import Combine
 import Foundation
 import SwiftUI
 
+/// Process-wide runtime flags. Unit tests host the real app, so the browser
+/// window and its WebKit-backed startup work are skipped while XCTest runs.
+enum AppRuntime {
+    nonisolated static let isRunningTests =
+        ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+}
+
 @MainActor
 final class AppState: ObservableObject {
     let contentRules: ContentRuleStore
@@ -12,6 +19,7 @@ final class AppState: ObservableObject {
     init() {
         self.contentRules = ContentRuleStore.shared
         self.preferences = BrowserPreferences.shared
+        guard !AppRuntime.isRunningTests else { return }
         // Overlap rule lookup with window creation so the first navigation
         // already has the list and does not fetch the ads it would block.
         let rules = contentRules
@@ -24,7 +32,7 @@ final class AppState: ObservableObject {
     }
 
     func bootstrap() async {
-        guard !didBootstrap else { return }
+        guard !didBootstrap, !AppRuntime.isRunningTests else { return }
         didBootstrap = true
         await contentRules.prepare()
     }

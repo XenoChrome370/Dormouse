@@ -58,7 +58,7 @@ struct HistoryMatch: Identifiable, Equatable, Sendable {
 /// Local visit log. Private tabs never enter the list.
 @MainActor
 final class SessionHistory: ObservableObject {
-    static let shared = SessionHistory()
+    static let shared = SessionHistory(storageURL: defaultStorageURL)
 
     nonisolated static let pageCap = 10_000
     nonisolated static let suggestionCap = 6
@@ -77,10 +77,10 @@ final class SessionHistory: ObservableObject {
     private var didFinishLoading = false
     private var wasClearedBeforeLoading = false
 
-    private init() {
-        persistenceURL = Self.applicationSupportDirectory
-            .appendingPathComponent("Browser", isDirectory: true)
-            .appendingPathComponent("history.json")
+    /// `storageURL` is injectable so persistence can be exercised without
+    /// touching the user's real Application Support folder.
+    init(storageURL: URL) {
+        persistenceURL = storageURL
         let destination = persistenceURL
         let logger = Self.logger
         persistenceQueue.async { [weak self] in
@@ -385,5 +385,11 @@ final class SessionHistory: ObservableObject {
     private static var applicationSupportDirectory: URL {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("Dormouse", isDirectory: true)
+    }
+
+    private static var defaultStorageURL: URL {
+        applicationSupportDirectory
+            .appendingPathComponent("Browser", isDirectory: true)
+            .appendingPathComponent("history.json")
     }
 }

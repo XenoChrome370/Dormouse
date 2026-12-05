@@ -10,6 +10,24 @@ enum TabPage: Hashable {
     case history
     case downloads
     case bookmarks
+
+    var sessionPage: TabSessionPage {
+        switch self {
+        case .web: return .web
+        case .history: return .history
+        case .downloads: return .downloads
+        case .bookmarks: return .bookmarks
+        }
+    }
+
+    init(sessionPage: TabSessionPage) {
+        switch sessionPage {
+        case .web: self = .web
+        case .history: self = .history
+        case .downloads: self = .downloads
+        case .bookmarks: self = .bookmarks
+        }
+    }
 }
 
 struct BrowserTab: Identifiable, Hashable {
@@ -169,6 +187,8 @@ final class TabManager: ObservableObject {
     /// Find calls are serialized so a clear can't be overwritten by an in-flight search.
     private var findQueue: [(WKWebView, String, Bool, (Bool) -> Void)] = []
     private var findInFlight = false
+    /// Persists this window's tabs. Debounced; restoring never creates a page here.
+    private var sessionCancellables: Set<AnyCancellable> = []
 
     private struct ClosedTab {
         let url: URL?
@@ -188,15 +208,19 @@ final class TabManager: ObservableObject {
             guard revision > 0 else { return }
             self?.applyRulesToExistingWebViews()
         }
-        lazyLoadCancellable = BrowserPreferences.shared.$lazyLoadBackgroundTabs.sink { [weak self] enabled in
-            Task { @MainActor in
-                guard let self else { return }
-                if !enabled {
-                    self.wakeUnloadedTabs()
+        lazyLoadCancellable = BrowserPreferences.shared.$lazyLoadBackgroundTabs
+            // The initial value is the current policy, not a change. Acting on it
+            // would load every restored background tab at launch.
+            .dropFirst()
+            .sink { [weak self] enabled in
+                Task { @MainActor in
+                    guard let self else { return }
+                    if !enabled {
+                        self.wakeUnloadedTabs()
+                    }
+                    self.scheduleUnload()
                 }
-                self.scheduleUnload()
             }
-        }
         autoplayCancellable = BrowserPreferences.shared.$allowVideoAutoplay.sink { [weak self] _ in
             Task { @MainActor in
                 self?.applyAutoplayPolicy()
@@ -204,13 +228,23 @@ final class TabManager: ObservableObject {
         }
         installMemoryPressureHandler()
         if !adoptPendingWindowTab() {
-            _ = newTab(privateBrowsing: false)
+            if let restored = TabSessionStore.shared.claimWindowSnapshot() {
+                restoreSessionWindow(restored)
+            } else {
+                _ = newTab(privateBrowsing: false)
+            }
         }
+        TabSessionStore.shared.register(self)
+        observeSessionChanges()
     }
 
     deinit {
         unloadTask?.cancel()
         memoryPressureSource?.cancel()
+        // A closed window drops out of the saved session on the next write.
+        Task { @MainActor in
+            TabSessionStore.shared.noteManagerClosed()
+        }
     }
 
     func loadState(for id: UUID) -> TabLoadState? {
@@ -447,6 +481,83 @@ final class TabManager: ObservableObject {
         }
         applyRules(to: webView, id: tab.id)
         return true
+    }
+
+    // MARK: - Session restore
+
+    /// Rebuilds the strip from metadata only. No `WKWebView` is created for a
+    /// background tab; the visible pane (or panes) get one because they are on
+    /// screen. Any other page is created when `selectTab` asks for it.
+    private func restoreSessionWindow(_ window: TabSessionWindow) {
+        guard !window.tabs.isEmpty else {
+            _ = newTab(privateBrowsing: false)
+            return
+        }
+        tabs = window.tabs.map { item in
+            BrowserTab(
+                title: item.title,
+                url: item.url,
+                isPrivate: false,
+                isSuspended: item.page == .web,
+                page: TabPage(sessionPage: item.page)
+            )
+        }
+        activeTabID = tabs[safe: window.activeIndex ?? 0]?.id ?? tabs.first?.id
+        splitRatio = CGFloat(min(TabSessionWindow.ratioRange.upperBound, max(TabSessionWindow.ratioRange.lowerBound, window.splitRatio)))
+
+        if window.isSplitViewEnabled,
+           let left = window.splitLeftIndex, let right = window.splitRightIndex,
+           tabs.indices.contains(left), tabs.indices.contains(right), left != right
+        {
+            splitLeftID = tabs[left].id
+            splitRightID = tabs[right].id
+            isSplitViewEnabled = true
+        }
+
+        if isSplitViewEnabled {
+            if let left = splitLeftID, tab(for: left)?.page == .web {
+                _ = ensureWebView(for: left)
+            }
+            if let right = splitRightID, tab(for: right)?.page == .web {
+                _ = ensureWebView(for: right)
+            }
+        } else if let activeTabID, tab(for: activeTabID)?.page == .web {
+            _ = ensureWebView(for: activeTabID)
+        }
+        noteVisibilityChange(from: [])
+    }
+
+    /// Snapshot for persistence. Private tabs are filtered by `TabSessionWindow`.
+    func sessionWindow() -> TabSessionWindow? {
+        guard !tabs.isEmpty else { return nil }
+        let activeIndex = activeTabID.flatMap { id in tabs.firstIndex(where: { $0.id == id }) }
+        let leftIndex = splitLeftID.flatMap { id in tabs.firstIndex(where: { $0.id == id }) }
+        let rightIndex = splitRightID.flatMap { id in tabs.firstIndex(where: { $0.id == id }) }
+        let inputs = tabs.map { tab in
+            TabSessionTabInput(
+                url: tab.url,
+                title: tab.title,
+                page: tab.page.sessionPage,
+                isPrivate: tab.isPrivate
+            )
+        }
+        return TabSessionWindow(
+            inputs: inputs,
+            activeIndex: activeIndex,
+            splitLeftIndex: isSplitViewEnabled ? leftIndex : nil,
+            splitRightIndex: isSplitViewEnabled ? rightIndex : nil,
+            splitRatio: Double(splitRatio)
+        )
+    }
+
+    /// Saves are debounced; a pending load does not rebuild the document per tick.
+    private func observeSessionChanges() {
+        objectWillChange
+            .debounce(for: .milliseconds(700), scheduler: DispatchQueue.main)
+            .sink { _ in
+                TabSessionStore.shared.scheduleSave()
+            }
+            .store(in: &sessionCancellables)
     }
 
     func closeActiveTab() {

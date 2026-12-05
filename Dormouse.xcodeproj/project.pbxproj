@@ -22,34 +22,53 @@
 		57E10379A16630A96AD0A552 /* AppIcon.icon in Resources */ = {isa = PBXBuildFile; fileRef = 9907E7F564F32F33FE7327F1 /* AppIcon.icon */; };
 		69E92E2962B0313B5C5254A5 /* TabManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = F68F9408921329F3DE1EDE07 /* TabManager.swift */; };
 		7991BADD21D9D1D72F08E1B6 /* BookmarksPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = B8C4E86338C4F854419466B4 /* BookmarksPanel.swift */; };
+		7B7603FDA7A368AA21AF7386 /* NavigationPreheat.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2E118705B56BD734E7BF915A /* NavigationPreheat.swift */; };
 		7D66AF01E0712687985A027C /* SessionHistory.swift in Sources */ = {isa = PBXBuildFile; fileRef = 14EEFDFA62337A6B2FB3E961 /* SessionHistory.swift */; };
+		9971C21EB193DE443DB4B93D /* TabSessionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8AC32987ABC61E6287EC2A85 /* TabSessionTests.swift */; };
 		9BE030930D0D30D606D590A7 /* DownloadsPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 73187033B191021100BD7A31 /* DownloadsPanel.swift */; };
 		A01AB33F2199C9C890BF03BA /* StartPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = E74ACFBD90CDA1F70A7C16D6 /* StartPage.swift */; };
+		A0D0E9138E8D632C87DC4BBF /* SessionHistoryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 59B385CE7D1ADA7F4F141C97 /* SessionHistoryTests.swift */; };
 		A8307BC5B5D380A7891439EF /* Combine.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 1D2346513CE0D59FA667F4A1 /* Combine.framework */; };
-		B2C3D4E5F60718293A4B5C6D /* NavigationPreheat.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A4B5C /* NavigationPreheat.swift */; };
+		AB078E51251213B887E9A94D /* BookmarkManagerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 76E4B166D2B9C22B7926EBF8 /* BookmarkManagerTests.swift */; };
 		BAF59E93B80157EE9EC5D71A /* BrowserView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E666488E5D829D7B1FDB5AFE /* BrowserView.swift */; };
 		C0C721C433E49B09930A3251 /* DownloadManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6A78E0FE1980C290C9BF0DFD /* DownloadManager.swift */; };
 		C42E8DD5CD12B9CA60FD5917 /* LocationBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = 58E4C9C97BEB3C623B312A91 /* LocationBar.swift */; };
+		C94B76CCD73BC5C9C252AD57 /* DownloadManagerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B080F4B5B9B987C15323294B /* DownloadManagerTests.swift */; };
+		CABC5AABEB085957F03D0312 /* AppRuntimeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 572993E46566B33BB6F1B4C5 /* AppRuntimeTests.swift */; };
 		D9DF047E683FB06206DE25AB /* TabBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = 64A83345311FEA01F7B952F0 /* TabBar.swift */; };
 		DBB65F6AC5DBF4F6E82B79EC /* LibraryChrome.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5CE1DCB785B4C6E2705338E9 /* LibraryChrome.swift */; };
 		E387278EAA50F0483BC65BE1 /* BrowserPreferences.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4D3D6611D12865543628E6A1 /* BrowserPreferences.swift */; };
 		E8530C030ECBB6ED3D32FADA /* FocusedBrowser.swift in Sources */ = {isa = PBXBuildFile; fileRef = B5DDD57925E572D5F2D15987 /* FocusedBrowser.swift */; };
 		EA493B1E25A29DB5BF65DC04 /* DormouseApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9248DD7FDF27D7351BB9E92F /* DormouseApp.swift */; };
+		EB603AAFD99E2CA0800139AC /* TabSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = A601C776DF5D09829C4A9726 /* TabSession.swift */; };
 		F93CA480657E3AE195F00130 /* PageConfiguration.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0417ECE2FA0DC6474721D28 /* PageConfiguration.swift */; };
 		F93FC1A8EB1415D98983C66E /* StartPage in Resources */ = {isa = PBXBuildFile; fileRef = D4A12896AFFD43FFF1978A13 /* StartPage */; };
 		F99F75786F7BE25969873084 /* SplitViewContainer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5F62848E477E1ADAD0B470F9 /* SplitViewContainer.swift */; };
 		FF3FECDC4A7E6B01441A0A21 /* FaviconStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = ACE737EA8B4BA78DB03EAC3B /* FaviconStore.swift */; };
 /* End PBXBuildFile section */
 
+/* Begin PBXContainerItemProxy section */
+		3C81253AE48E0F0A11360E0C /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = A6B92CFED173D2196E7A22F5 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 25ACF39D088A72E3A83C0624;
+			remoteInfo = Dormouse;
+		};
+/* End PBXContainerItemProxy section */
+
 /* Begin PBXFileReference section */
 		14EEFDFA62337A6B2FB3E961 /* SessionHistory.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionHistory.swift; sourceTree = "<group>"; };
 		1D2346513CE0D59FA667F4A1 /* Combine.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Combine.framework; path = System/Library/Frameworks/Combine.framework; sourceTree = SDKROOT; };
+		2E118705B56BD734E7BF915A /* NavigationPreheat.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NavigationPreheat.swift; sourceTree = "<group>"; };
 		32D820D714439C9ED17821B6 /* KeyboardShortcuts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyboardShortcuts.swift; sourceTree = "<group>"; };
 		41A3B1BFDEC6F21D0510465C /* Blocker */ = {isa = PBXFileReference; lastKnownFileType = folder; name = Blocker; path = Dormouse/Resources/Blocker; sourceTree = SOURCE_ROOT; };
 		423323EBEFD56459A6293F61 /* AppState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppState.swift; sourceTree = "<group>"; };
 		4D3D6611D12865543628E6A1 /* BrowserPreferences.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrowserPreferences.swift; sourceTree = "<group>"; };
+		572993E46566B33BB6F1B4C5 /* AppRuntimeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppRuntimeTests.swift; sourceTree = "<group>"; };
 		58E4C9C97BEB3C623B312A91 /* LocationBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocationBar.swift; sourceTree = "<group>"; };
 		59A4CF787F2428ABF8B4FBA2 /* Dormouse.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Dormouse.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		59B385CE7D1ADA7F4F141C97 /* SessionHistoryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionHistoryTests.swift; sourceTree = "<group>"; };
 		5BF2CC13C1C916FC07DA40DA /* LocationResolver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocationResolver.swift; sourceTree = "<group>"; };
 		5CE1DCB785B4C6E2705338E9 /* LibraryChrome.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryChrome.swift; sourceTree = "<group>"; };
 		5F62848E477E1ADAD0B470F9 /* SplitViewContainer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SplitViewContainer.swift; sourceTree = "<group>"; };
@@ -58,14 +77,17 @@
 		6A78E0FE1980C290C9BF0DFD /* DownloadManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DownloadManager.swift; sourceTree = "<group>"; };
 		73187033B191021100BD7A31 /* DownloadsPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DownloadsPanel.swift; sourceTree = "<group>"; };
 		7488F8F2D5B7AA86662B283A /* HistoryPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HistoryPanel.swift; sourceTree = "<group>"; };
+		76E4B166D2B9C22B7926EBF8 /* BookmarkManagerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BookmarkManagerTests.swift; sourceTree = "<group>"; };
 		87B6D514038EEE09148F18D4 /* Dormouse.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Dormouse.entitlements; sourceTree = "<group>"; };
+		8AC32987ABC61E6287EC2A85 /* TabSessionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TabSessionTests.swift; sourceTree = "<group>"; };
 		9248DD7FDF27D7351BB9E92F /* DormouseApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DormouseApp.swift; sourceTree = "<group>"; };
 		9907E7F564F32F33FE7327F1 /* AppIcon.icon */ = {isa = PBXFileReference; lastKnownFileType = folder.iconcomposer.icon; path = AppIcon.icon; sourceTree = "<group>"; };
 		9DE5D14CE2639D3B0BDC6249 /* BookmarkManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BookmarkManager.swift; sourceTree = "<group>"; };
 		9E0BC5499686830644CA3FB1 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
-		A1B2C3D4E5F60718293A4B5C /* NavigationPreheat.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NavigationPreheat.swift; sourceTree = "<group>"; };
+		A601C776DF5D09829C4A9726 /* TabSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TabSession.swift; sourceTree = "<group>"; };
 		ACE737EA8B4BA78DB03EAC3B /* FaviconStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FaviconStore.swift; sourceTree = "<group>"; };
 		ADA2200D1F3FC869DC553DFF /* FindBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FindBar.swift; sourceTree = "<group>"; };
+		B080F4B5B9B987C15323294B /* DownloadManagerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DownloadManagerTests.swift; sourceTree = "<group>"; };
 		B38CD1E4CECF9AAC800E7A4E /* WebKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = WebKit.framework; path = System/Library/Frameworks/WebKit.framework; sourceTree = SDKROOT; };
 		B5DDD57925E572D5F2D15987 /* FocusedBrowser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FocusedBrowser.swift; sourceTree = "<group>"; };
 		B8C4E86338C4F854419466B4 /* BookmarksPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BookmarksPanel.swift; sourceTree = "<group>"; };
@@ -74,6 +96,7 @@
 		CE109DFCEF455AD3B4DBFAAB /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		D0417ECE2FA0DC6474721D28 /* PageConfiguration.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PageConfiguration.swift; sourceTree = "<group>"; };
 		D4A12896AFFD43FFF1978A13 /* StartPage */ = {isa = PBXFileReference; lastKnownFileType = folder; name = StartPage; path = Dormouse/Resources/StartPage; sourceTree = SOURCE_ROOT; };
+		D80E472E3DF9322E26477A94 /* DormouseTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = DormouseTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		E666488E5D829D7B1FDB5AFE /* BrowserView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrowserView.swift; sourceTree = "<group>"; };
 		E74ACFBD90CDA1F70A7C16D6 /* StartPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StartPage.swift; sourceTree = "<group>"; };
 		F68F9408921329F3DE1EDE07 /* TabManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TabManager.swift; sourceTree = "<group>"; };
@@ -108,6 +131,18 @@
 			path = Chrome;
 			sourceTree = "<group>";
 		};
+		26212BF1176260055E8ECB91 /* DormouseTests */ = {
+			isa = PBXGroup;
+			children = (
+				572993E46566B33BB6F1B4C5 /* AppRuntimeTests.swift */,
+				76E4B166D2B9C22B7926EBF8 /* BookmarkManagerTests.swift */,
+				B080F4B5B9B987C15323294B /* DownloadManagerTests.swift */,
+				59B385CE7D1ADA7F4F141C97 /* SessionHistoryTests.swift */,
+				8AC32987ABC61E6287EC2A85 /* TabSessionTests.swift */,
+			);
+			path = DormouseTests;
+			sourceTree = "<group>";
+		};
 		545781A7FBE397A5DA7BF4E4 /* Resources */ = {
 			isa = PBXGroup;
 			children = (
@@ -138,7 +173,7 @@
 			isa = PBXGroup;
 			children = (
 				C19F4E2CE8F87FFE410348D7 /* ContentRuleStore.swift */,
-				A1B2C3D4E5F60718293A4B5C /* NavigationPreheat.swift */,
+				2E118705B56BD734E7BF915A /* NavigationPreheat.swift */,
 				D0417ECE2FA0DC6474721D28 /* PageConfiguration.swift */,
 			);
 			path = Engine;
@@ -148,6 +183,7 @@
 			isa = PBXGroup;
 			children = (
 				59A4CF787F2428ABF8B4FBA2 /* Dormouse.app */,
+				D80E472E3DF9322E26477A94 /* DormouseTests.xctest */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -168,6 +204,7 @@
 			isa = PBXGroup;
 			children = (
 				636A22E1AFD465CFB8BFD69F /* Dormouse */,
+				26212BF1176260055E8ECB91 /* DormouseTests */,
 				D8804F510E584A663B7AB895 /* Frameworks */,
 				B515A0AF59FF8A891BC5DBCF /* Products */,
 			);
@@ -192,6 +229,7 @@
 				5F62848E477E1ADAD0B470F9 /* SplitViewContainer.swift */,
 				E74ACFBD90CDA1F70A7C16D6 /* StartPage.swift */,
 				F68F9408921329F3DE1EDE07 /* TabManager.swift */,
+				A601C776DF5D09829C4A9726 /* TabSession.swift */,
 				660868011BE9DAEE057F3759 /* WebViewHost.swift */,
 			);
 			path = Browser;
@@ -219,6 +257,24 @@
 			productReference = 59A4CF787F2428ABF8B4FBA2 /* Dormouse.app */;
 			productType = "com.apple.product-type.application";
 		};
+		D07E9B568F5F981C7C3343DB /* DormouseTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 9FE04440D3BFCC3B7436D400 /* Build configuration list for PBXNativeTarget "DormouseTests" */;
+			buildPhases = (
+				4A62A8A65305348C458ECA92 /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				24BA6DACEA861D92EA319974 /* PBXTargetDependency */,
+			);
+			name = DormouseTests;
+			packageProductDependencies = (
+			);
+			productName = DormouseTests;
+			productReference = D80E472E3DF9322E26477A94 /* DormouseTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -226,7 +282,15 @@
 			isa = PBXProject;
 			attributes = {
 				BuildIndependentTargetsInParallel = YES;
-				LastUpgradeCheck = 2720;
+				LastUpgradeCheck = 1600;
+				TargetAttributes = {
+					25ACF39D088A72E3A83C0624 = {
+						ProvisioningStyle = Automatic;
+					};
+					D07E9B568F5F981C7C3343DB = {
+						ProvisioningStyle = Automatic;
+					};
+				};
 			};
 			buildConfigurationList = 59D2F2503C1AACCE91DB4D60 /* Build configuration list for PBXProject "Dormouse" */;
 			developmentRegion = en;
@@ -243,6 +307,7 @@
 			projectRoot = "";
 			targets = (
 				25ACF39D088A72E3A83C0624 /* Dormouse */,
+				D07E9B568F5F981C7C3343DB /* DormouseTests */,
 			);
 		};
 /* End PBXProject section */
@@ -262,6 +327,18 @@
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
+		4A62A8A65305348C458ECA92 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				CABC5AABEB085957F03D0312 /* AppRuntimeTests.swift in Sources */,
+				AB078E51251213B887E9A94D /* BookmarkManagerTests.swift in Sources */,
+				C94B76CCD73BC5C9C252AD57 /* DownloadManagerTests.swift in Sources */,
+				A0D0E9138E8D632C87DC4BBF /* SessionHistoryTests.swift in Sources */,
+				9971C21EB193DE443DB4B93D /* TabSessionTests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		7890487697C6465BB0865C90 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -272,7 +349,6 @@
 				E387278EAA50F0483BC65BE1 /* BrowserPreferences.swift in Sources */,
 				BAF59E93B80157EE9EC5D71A /* BrowserView.swift in Sources */,
 				2193895662497BFC68314E9B /* ContentRuleStore.swift in Sources */,
-				B2C3D4E5F60718293A4B5C6D /* NavigationPreheat.swift in Sources */,
 				EA493B1E25A29DB5BF65DC04 /* DormouseApp.swift in Sources */,
 				C0C721C433E49B09930A3251 /* DownloadManager.swift in Sources */,
 				9BE030930D0D30D606D590A7 /* DownloadsPanel.swift in Sources */,
@@ -284,6 +360,7 @@
 				DBB65F6AC5DBF4F6E82B79EC /* LibraryChrome.swift in Sources */,
 				C42E8DD5CD12B9CA60FD5917 /* LocationBar.swift in Sources */,
 				2E84C3295F57721F22B1E0A7 /* LocationResolver.swift in Sources */,
+				7B7603FDA7A368AA21AF7386 /* NavigationPreheat.swift in Sources */,
 				F93CA480657E3AE195F00130 /* PageConfiguration.swift in Sources */,
 				7D66AF01E0712687985A027C /* SessionHistory.swift in Sources */,
 				1E38F149C919E0BCA4A553FB /* SettingsView.swift in Sources */,
@@ -291,11 +368,20 @@
 				A01AB33F2199C9C890BF03BA /* StartPage.swift in Sources */,
 				D9DF047E683FB06206DE25AB /* TabBar.swift in Sources */,
 				69E92E2962B0313B5C5254A5 /* TabManager.swift in Sources */,
+				EB603AAFD99E2CA0800139AC /* TabSession.swift in Sources */,
 				33E1CE4F38DA2B94D46F389A /* WebViewHost.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		24BA6DACEA861D92EA319974 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 25ACF39D088A72E3A83C0624 /* Dormouse */;
+			targetProxy = 3C81253AE48E0F0A11360E0C /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
 		3177A97EB6BDD447BFEF28FC /* Debug */ = {
@@ -304,7 +390,6 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = Dormouse/Dormouse.entitlements;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 140;
 				ENABLE_PREVIEWS = YES;
 				GENERATED_INFO_PLIST_FILE = NO;
 				INFOPLIST_FILE = Dormouse/Info.plist;
@@ -312,7 +397,6 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 1.4.5;
 				PRODUCT_BUNDLE_IDENTIFIER = app.dormouse.browser;
 				SDKROOT = macosx;
 			};
@@ -324,7 +408,6 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = Dormouse/Dormouse.entitlements;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 140;
 				ENABLE_PREVIEWS = YES;
 				GENERATED_INFO_PLIST_FILE = NO;
 				INFOPLIST_FILE = Dormouse/Info.plist;
@@ -332,11 +415,28 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 1.4.5;
 				PRODUCT_BUNDLE_IDENTIFIER = app.dormouse.browser;
 				SDKROOT = macosx;
 			};
 			name = Release;
+		};
+		B1911BC7549F2ED410D5BBFC /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				COMBINE_HIDPI_IMAGES = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+					"@loader_path/../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = app.dormouse.browser.tests;
+				PRODUCT_NAME = DormouseTests;
+				SDKROOT = macosx;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Dormouse.app/Contents/MacOS/Dormouse";
+			};
+			name = Debug;
 		};
 		D4E9E0BBBE805DB936F35ACC /* Release */ = {
 			isa = XCBuildConfiguration;
@@ -371,8 +471,9 @@
 				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
 				CLANG_WARN_UNREACHABLE_CODE = YES;
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = YES;
-				CURRENT_PROJECT_VERSION = 1;
+				CURRENT_PROJECT_VERSION = 140;
 				DEAD_CODE_STRIPPING = YES;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				ENABLE_HARDENED_RUNTIME = YES;
@@ -388,12 +489,13 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
-				MARKETING_VERSION = 0.1.0;
+				MARKETING_VERSION = 1.4.5;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				PRODUCT_NAME = Dormouse;
 				SDKROOT = macosx;
 				STRING_CATALOG_GENERATE_SYMBOLS = YES;
+				STRIP_INSTALLED_PRODUCT = YES;
 				SWIFT_COMPILATION_MODE = wholemodule;
 				SWIFT_OPTIMIZATION_LEVEL = "-O";
 				SWIFT_VERSION = 5.10;
@@ -433,8 +535,9 @@
 				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
 				CLANG_WARN_UNREACHABLE_CODE = YES;
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 1;
+				CURRENT_PROJECT_VERSION = 140;
 				DEAD_CODE_STRIPPING = YES;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				ENABLE_HARDENED_RUNTIME = YES;
@@ -456,7 +559,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
-				MARKETING_VERSION = 0.1.0;
+				MARKETING_VERSION = 1.4.5;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
@@ -468,6 +571,24 @@
 				SWIFT_VERSION = 5.10;
 			};
 			name = Debug;
+		};
+		E350588ED7CE3A71B42464CE /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				COMBINE_HIDPI_IMAGES = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+					"@loader_path/../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = app.dormouse.browser.tests;
+				PRODUCT_NAME = DormouseTests;
+				SDKROOT = macosx;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Dormouse.app/Contents/MacOS/Dormouse";
+			};
+			name = Release;
 		};
 /* End XCBuildConfiguration section */
 
@@ -486,6 +607,15 @@
 			buildConfigurations = (
 				D648DAFFA30475CE5234392E /* Debug */,
 				D4E9E0BBBE805DB936F35ACC /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		9FE04440D3BFCC3B7436D400 /* Build configuration list for PBXNativeTarget "DormouseTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				B1911BC7549F2ED410D5BBFC /* Debug */,
+				E350588ED7CE3A71B42464CE /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Debug;
